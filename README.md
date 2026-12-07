@@ -14,7 +14,16 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#whats-inside">What's inside</a> ·
   <a href="#the-study-guide">Study guide</a> ·
+  <a href="#terminals">Terminals</a> ·
   <a href="docs/">Docs</a>
+</p>
+
+<p align="center">
+  <img alt="C11, no dependencies" src="https://img.shields.io/badge/C11-no%20dependencies-5fafff">
+  <img alt="Linux" src="https://img.shields.io/badge/platform-Linux-87d787">
+  <img alt="78 labs" src="https://img.shields.io/badge/labs-78-ffd75f">
+  <img alt="English and Italian" src="https://img.shields.io/badge/languages-EN%20%C2%B7%20IT-ff87d7">
+  <a href="LICENSE"><img alt="Apache License 2.0" src="https://img.shields.io/badge/license-Apache%202.0-blue"></a>
 </p>
 
 <p align="center">
@@ -54,15 +63,22 @@ or go straight to a lab:
 ./hoplab run 101-ping                  # run a lab in this window
 ./hoplab run 320-tcp-congestion cc=cubic   # labs have parameters
 ./hoplab guide                         # the study guide
-make test                              # every lab, headless, with its checks
-make regress                           # the full regression suite (tests/)
+```
+
+To install it (the program, the labs and the guide, a man page, and completion
+for bash, zsh and fish):
+
+```sh
+make install                    # under /usr/local (sudo)
+make install PREFIX=~/.local    # or just for you
 ```
 
 Inside a lab: `space` pauses, `.` steps, `+`/`-` change speed, `1 2 3` choose
 how much detail you see, `n` selects the next node, `l p s g u` switch the
 bottom view (log, packets, sequence diagram, graphs, guide), `:` opens a
 command line (`h1 ping h2`, `link r1 r2 down`, `link h1 r1 loss=0.3`,
-`node n3 down`), `?` lists every key.
+`node n3 down`), `?` lists every key. The mouse works too: click a node, a
+tab, a packet or a key in the bottom bar; the wheel scrolls.
 
 <p align="center">
   <img src="media/screenshot-dissection.png" width="48%" alt="Packet list with full dissection and hex dump">
@@ -159,6 +175,36 @@ the sliding windows. They are still here, reachable from the menu or directly:
 [docs/reliable-transfer.md](docs/reliable-transfer.md) describes the protocols
 and every option.
 
+## Terminals
+
+hoplab looks at the terminal it runs in and draws with what it has:
+
+| Terminal | What you get |
+|---|---|
+| 256 colours and UTF-8: what most terminal emulators offer, and tmux or screen inside them | full colour, Unicode lines and symbols, mouse |
+| the Linux console (`TERM=linux`) | 16 colours, the line drawing of the console font |
+| no UTF-8 locale (`LANG=C`) | ASCII only |
+| `NO_COLOR` set | no colour |
+| `TERM=dumb`, or not a terminal (a pipe, a file) | `hoplab run` prints the event log as plain text |
+
+Every screen adapts to the size of the window, from 80×24 up; below 44×12 it
+asks for a larger one. When the detection guesses wrong:
+
+| Setting | Effect |
+|---|---|
+| `--color auto\|always\|never\|16\|256`, `HOPLAB_COLOR` | colours |
+| `NO_COLOR=1` | no colour ([no-color.org](https://no-color.org)) |
+| `HOPLAB_ASCII=1` | ASCII characters only |
+| `HOPLAB_MOUSE=0` | leave the mouse to the terminal (to select text) |
+
+`hoplab snapshot` draws any screen off-screen and prints it as text (with
+`--ansi`, in colour), for a document or a bug report:
+
+```sh
+./hoplab snapshot 101-ping --size 100x30 --at 3s --keys "p Up Enter"
+./hoplab snapshot catalog --size 80x24
+```
+
 ## Languages
 
 Text is English in the source and translated through standard PO catalogs
@@ -174,8 +220,9 @@ src/            hoplab: core (events, links, stack, scenarios, interface) and on
 scenarios/      the catalog (*.nl)
 guide/en, it/   the study guide (Markdown)
 locale/         message catalogs (PO) and the template hoplab.pot
-docs/           scenario language, writing modules, distributed runs, the classic demos
-tests/          regression suite and parameter variants
+docs/           scenario language, writing modules, distributed runs, the classic demos, man page
+tests/          regression suite, unit tests, layout, command-line and terminal tests
+contrib/        shell completion for bash, zsh and fish
 tools/          string extraction, module-only builds, the media pipeline
 media/          logo, screenshots, preview, video, soundtrack
 *.c *.h demo.sh the classic reliable-transfer demos and the shared terminal library
@@ -189,18 +236,27 @@ dissectors, counters, graphs and a panel in the interface.
 [docs/writing-modules.md](docs/writing-modules.md) walks through a complete
 example.
 
+## Tests
+
+```sh
+make test       # unit tests, the command line, the layout of every lab, every lab's expectations
+make regress    # all of it: five seeds, 700+ parameter variants, sanitizers, several processes,
+                # the classic demos, both languages, thousands of screens, a real terminal (tmux)
+```
+
+What the suites cover is described in [tests/README.md](tests/README.md).
+
 ## Requirements and limits
 
-- Linux (it uses `/proc/self/exe`, `poll`, a 256-colour UTF-8 terminal), a C11
-  compiler and `make`. `tmux` or `kitty` for the tiled mode. Python 3, Pillow,
-  numpy and ffmpeg only to regenerate the media.
+- Linux (it uses `/proc/self/exe` and `poll`), a C11 compiler and `make`; any
+  terminal (see [Terminals](#terminals)). `tmux` or `kitty` for the tiled
+  mode. Python 3, Pillow, numpy and ffmpeg only to regenerate the media.
 - It is a teaching emulator, not a performance simulator: at most 64 nodes and
   160 links per lab, and some protocols are deliberately reduced (each
   module's help says how: for example BGP is eBGP with one router per AS, OSPF has
   one area and no designated router, TCP has no timestamps). Frames are real, wires are not: nothing
   touches your actual network except the UDP tunnels of the multi-process
   modes.
-</content>
 
 ## License
 

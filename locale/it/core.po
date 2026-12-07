@@ -566,72 +566,6 @@ msgstr "impossibile aprire lo scenario"
 msgid "got"
 msgstr "ottenuto"
 
-#: src/main.c:20
-msgid ""
-"hoplab — a network laboratory in your terminal\n"
-"\n"
-"Usage:\n"
-"  hoplab                         interactive menu: catalog, guide, wizard\n"
-"  hoplab run SCENARIO [k=v ...]  simulate every node in this window\n"
-"  hoplab windows SCENARIO [...]  one tiled window per node plus a monitor\n"
-"  hoplab node SCENARIO NODE[,NODE...]   run only these nodes (other machines\n"
-"                                 or windows run the others; links are UDP tunnels)\n"
-"  hoplab monitor SCENARIO        global view of a distributed run\n"
-"  hoplab plan SCENARIO           print the commands for a distributed run\n"
-"  hoplab check [SCENARIO ...]    run headless and verify the `expect` lines\n"
-"  hoplab list                    scenarios in the catalog\n"
-"  hoplab modules | help MODULE   protocols and tools, and how to use them\n"
-"  hoplab guide [TOPIC]           study guide and curriculum\n"
-"\n"
-"Options:\n"
-"  --headless        no interface: print the event log (default when not a terminal)\n"
-"  --until TIME      headless run length (default: the scenario's `duration`)\n"
-"  --detail 1|2|3    overview, protocol messages, every frame\n"
-"  --speed X         time scale (0.1 slow motion ... 100)\n"
-"  --seed N          random seed (same seed, same run)\n"
-"  --quiet           headless: only the result of the expectations\n"
-"  --monitor H[:P]   node mode: report to a monitor\n"
-"  --mode M          windows: auto, kitty, tmux, print\n"
-"  --nodes a,b,c     windows: the nodes that get a window of their own\n"
-"  --hub             node mode: also be the monitor for the other processes\n"
-"  --baseport N      first UDP port used by tunnels (monitor: N-1)\n"
-"  --lang xx         language (default from HOPLAB_LANG / LANG)\n"
-"\n"
-"SCENARIO is a file or a catalog name (see `hoplab list`); k=v pairs set the\n"
-"scenario parameters.\n"
-msgstr ""
-"hoplab — un laboratorio di reti nel tuo terminale\n"
-"\n"
-"Uso:\n"
-"  hoplab                         menu interattivo: catalogo, guida, procedura guidata\n"
-"  hoplab run SCENARIO [k=v ...]  simula tutti i nodi in questa finestra\n"
-"  hoplab windows SCENARIO [...]  una finestra affiancata per nodo più un monitor\n"
-"  hoplab node SCENARIO NODO[,NODO...]   esegue solo questi nodi (altre macchine o\n"
-"                                 finestre eseguono gli altri; i collegamenti sono tunnel UDP)\n"
-"  hoplab monitor SCENARIO        vista globale di un'esecuzione distribuita\n"
-"  hoplab plan SCENARIO           stampa i comandi per un'esecuzione distribuita\n"
-"  hoplab check [SCENARIO ...]    esegue senza interfaccia e verifica le righe `expect`\n"
-"  hoplab list                    scenari del catalogo\n"
-"  hoplab modules | help MODULO   protocolli e strumenti, e come usarli\n"
-"  hoplab guide [ARGOMENTO]       guida allo studio e programma\n"
-"\n"
-"Opzioni:\n"
-"  --headless        senza interfaccia: stampa il registro eventi (predefinito fuori da un terminale)\n"
-"  --until TEMPO     durata dell'esecuzione senza interfaccia (predefinita: `duration` dello scenario)\n"
-"  --detail 1|2|3    panoramica, messaggi dei protocolli, ogni frame\n"
-"  --speed X         scala dei tempi (0.1 al rallentatore ... 100)\n"
-"  --seed N          seme casuale (stesso seme, stessa esecuzione)\n"
-"  --quiet           senza interfaccia: solo l'esito delle verifiche\n"
-"  --monitor H[:P]   modalità nodo: riferisce a un monitor\n"
-"  --mode M          windows: auto, kitty, tmux, print\n"
-"  --nodes a,b,c     windows: i nodi che hanno una finestra tutta per sé\n"
-"  --hub             modalità nodo: fa anche da monitor per gli altri processi\n"
-"  --baseport N      prima porta UDP usata dai tunnel (monitor: N-1)\n"
-"  --lang xx         lingua (predefinita da HOPLAB_LANG / LANG)\n"
-"\n"
-"SCENARIO è un file o un nome del catalogo (vedi `hoplab list`); le coppie k=v\n"
-"impostano i parametri dello scenario.\n"
-
 #: src/main.c:94 src/main.c:396
 msgid "which scenario? (see `hoplab list`)"
 msgstr "quale scenario? (vedi `hoplab list`)"
@@ -880,10 +814,6 @@ msgstr "scarti in coda"
 msgid "(this node runs in another process)"
 msgstr "(questo nodo è eseguito in un altro processo)"
 
-#: src/ui.c:643
-msgid "(End: newest)"
-msgstr "(Fine: più recenti)"
-
 #: src/ui.c:714 src/ui.c:755
 msgid "(no frame transmitted yet)"
 msgstr "(ancora nessun frame trasmesso)"
@@ -976,14 +906,6 @@ msgstr "nodo successivo / precedente"
 msgid "bottom panel: log, packets, sequence, graphs, guide"
 msgstr "pannello inferiore: registro, pacchetti, sequenza, grafici, guida"
 
-#: src/ui.c:998
-msgid "packets: open or close the dissection of the selected frame"
-msgstr "pacchetti: apri o chiudi l'analisi del frame selezionato"
-
-#: src/ui.c:999
-msgid "packet dissection: previous / next field (highlights its bytes)"
-msgstr "analisi del pacchetto: campo precedente / successivo (ne evidenzia i byte)"
-
 #: src/ui.c:1000
 msgid "log: show only the selected node (on/off)"
 msgstr "registro: mostra solo il nodo selezionato (sì/no)"
@@ -1011,14 +933,6 @@ msgstr "esci"
 #: src/ui.c:1012
 msgid "Keys"
 msgstr "Tasti"
-
-#: src/ui.c:1045
-msgid "  [node]"
-msgstr "  [nodo]"
-
-#: src/ui.c:1045
-msgid "  [monitor]"
-msgstr "  [monitor]"
 
 #: src/ui.c:1048 src/ui.c:1090
 msgid "speed"
@@ -1071,14 +985,6 @@ msgstr "premi ? per i tasti, u per la guida"
 #: src/menu.c:39
 msgid "Press Enter to go back to the menu..."
 msgstr "Premi Invio per tornare al menu..."
-
-#: src/menu.c:134
-msgid "↑ ↓ move · ← → choose · type to edit · Enter confirm · Esc back"
-msgstr "↑ ↓ sposta · ← → scegli · scrivi per modificare · Invio conferma · Esc indietro"
-
-#: src/menu.c:208
-msgid "↑ ↓ scroll · Esc back"
-msgstr "↑ ↓ scorri · Esc indietro"
 
 #: src/menu.c:226
 msgid "this window"
@@ -1160,10 +1066,6 @@ msgstr "I miei scenari"
 msgid "Scenarios"
 msgstr "Scenari"
 
-#: src/menu.c:470 src/menu.c:473
-msgid "layer:"
-msgstr "livello:"
-
 #: src/menu.c:471 src/menu.c:473
 msgid "all"
 msgstr "tutti"
@@ -1175,10 +1077,6 @@ msgstr "cerca:"
 #: src/menu.c:515
 msgid "(nothing matches)"
 msgstr "(nessun risultato)"
-
-#: src/menu.c:522
-msgid "level"
-msgstr "difficoltà"
 
 #: src/menu.c:523
 msgid "layer"
@@ -1195,10 +1093,6 @@ msgstr "collegamenti"
 #: src/menu.c:530
 msgid "Parameters"
 msgstr "Parametri"
-
-#: src/menu.c:538
-msgid "↑ ↓ choose · Enter configure and start · / search · Tab filter by layer · Esc back"
-msgstr "↑ ↓ scegli · Invio configura e avvia · / cerca · Tab filtra per livello · Esc indietro"
 
 #: src/menu.c:571
 msgid "LAN"
@@ -1312,10 +1206,6 @@ msgstr "Moduli"
 msgid "Usage"
 msgstr "Uso"
 
-#: src/menu.c:728
-msgid "↑ ↓ choose · PgUp PgDn scroll · Esc back"
-msgstr "↑ ↓ scegli · PagSu PagGiù scorri · Esc indietro"
-
 #: src/menu.c:749
 msgid "new window"
 msgstr "nuova finestra"
@@ -1372,10 +1262,6 @@ msgstr "Apri"
 msgid "Open a scenario"
 msgstr "Apri uno scenario"
 
-#: src/menu.c:817
-msgid "File not found."
-msgstr "File non trovato."
-
 #: src/menu.c:831
 msgid "Scenario catalog"
 msgstr "Catalogo degli scenari"
@@ -1425,10 +1311,6 @@ msgid "a network laboratory in your terminal"
 msgstr "un laboratorio di reti nel tuo terminale"
 
 #: src/menu.c:873
-msgid "↑ ↓ and Enter, or the number · q quit"
-msgstr "↑ ↓ e Invio, oppure il numero · q esci"
-
-#: src/menu.c:873
 msgid "language:"
 msgstr "lingua:"
 
@@ -1459,10 +1341,6 @@ msgstr "profondità:"
 #: src/guide.c:243
 msgid "Labs:"
 msgstr "Laboratori:"
-
-#: src/guide.c:252
-msgid "↑ ↓ topic · → read · PgUp PgDn scroll · 1 2 3 depth · a b c run a lab · / search · Esc back"
-msgstr "↑ ↓ argomento · → leggi · PagSu PagGiù scorri · 1 2 3 profondità · a b c avvia un laboratorio · / cerca · Esc indietro"
 
 #: src/launch.c:150
 msgid "Opened a kitty window: the whole network on the left, one pane per node on the right."
@@ -1540,3 +1418,435 @@ msgstr "un next hop IPv6 richiede `dev IF` a meno che non sia su un prefisso di 
 
 msgid "via"
 msgstr "via"
+
+#: src/guide.c:211
+msgid "(no topic matches the search)"
+msgstr "(nessun argomento corrisponde alla ricerca)"
+
+#: src/guide.c:324
+msgid "keep"
+msgstr "mantieni"
+
+#: src/guide.c:324
+msgid "clear"
+msgstr "cancella"
+
+#: src/guide.c:330
+msgid "Esc clears the search"
+msgstr "Esc cancella la ricerca"
+
+#: src/guide.c:335
+msgid "topic"
+msgstr "argomento"
+
+#: src/guide.c:336
+msgid "read"
+msgstr "leggi"
+
+#: src/guide.c:337
+msgid "scroll"
+msgstr "scorri"
+
+#: src/guide.c:338
+msgid "depth"
+msgstr "profondità"
+
+#: src/guide.c:340
+msgid "run a lab"
+msgstr "avvia un laboratorio"
+
+#: src/guide.c:342
+msgid "search"
+msgstr "cerca"
+
+#: src/guide.c:343
+msgid "back"
+msgstr "indietro"
+
+#: src/guide.c:498
+msgid "no guide topic matches"
+msgstr "nessun argomento della guida corrisponde a"
+
+#: src/main.c:62
+msgid ""
+"hoplab — a network laboratory in your terminal\n"
+"\n"
+"Usage:\n"
+"  hoplab                         interactive menu: catalog, guide, wizard\n"
+"  hoplab run SCENARIO [k=v ...]  simulate every node in this window\n"
+"  hoplab windows SCENARIO [...]  one tiled window per node plus a monitor\n"
+"  hoplab node SCENARIO NODE[,NODE...]   run only these nodes (other machines\n"
+"                                 or windows run the others; links are UDP tunnels)\n"
+"  hoplab monitor SCENARIO        global view of a distributed run\n"
+"  hoplab plan SCENARIO           print the commands for a distributed run\n"
+"  hoplab check [SCENARIO ...]    run headless and verify the `expect` lines\n"
+"  hoplab list                    scenarios in the catalog\n"
+"  hoplab modules | help MODULE   protocols and tools, and how to use them\n"
+"  hoplab guide [TOPIC]           study guide and curriculum\n"
+"  hoplab snapshot SCREEN         print one frame of a screen as text: menu,\n"
+"                                 catalog, guide, modules, wizard, demos or a SCENARIO\n"
+"\n"
+"Options:\n"
+"  --headless        no interface: print the event log (default when not a terminal)\n"
+"  --until TIME      headless run length (default: the scenario's `duration`)\n"
+"  --detail 1|2|3    overview, protocol messages, every frame\n"
+"  --speed X         time scale (0.1 slow motion ... 100)\n"
+"  --seed N          random seed (same seed, same run)\n"
+"  --quiet           headless: only the result of the expectations\n"
+"  --monitor H[:P]   node mode: report to a monitor\n"
+"  --mode M          windows: auto, kitty, tmux, print\n"
+"  --nodes a,b,c     windows: the nodes that get a window of their own\n"
+"  --hub             node mode: also be the monitor for the other processes\n"
+"  --baseport N      first UDP port used by tunnels (monitor: N-1)\n"
+"  --lang xx         language (default from HOPLAB_LANG / LANG)\n"
+"  --color WHEN      auto, always, never, 16 or 256 (NO_COLOR is honoured)\n"
+"  --jobs N          check: scenarios run in parallel (default: one per CPU)\n"
+"  --names           list, modules: only the names, one per line\n"
+"  --size WxH        snapshot: the size of the screen (default 120x36)\n"
+"  --at TIME         snapshot: the virtual time of the frame (default 1s)\n"
+"  --keys \"K ...\"    snapshot: keys pressed first (Enter, Tab, Up, C-l, click:X,Y)\n"
+"  --ansi            snapshot: keep the colours\n"
+"  --check           snapshot: fail if a panel's border was drawn over\n"
+"\n"
+"SCENARIO is a file or a catalog name (see `hoplab list`); k=v pairs set the\n"
+"scenario parameters. Environment: HOPLAB_COLOR, NO_COLOR, HOPLAB_ASCII,\n"
+"HOPLAB_MOUSE, HOPLAB_LANG, HOPLAB_HOME.\n"
+msgstr ""
+"hoplab — un laboratorio di reti nel tuo terminale\n"
+"\n"
+"Uso:\n"
+"  hoplab                         menu interattivo: catalogo, guida, procedura guidata\n"
+"  hoplab run SCENARIO [k=v ...]  simula tutti i nodi in questa finestra\n"
+"  hoplab windows SCENARIO [...]  una finestra affiancata per nodo più un monitor\n"
+"  hoplab node SCENARIO NODO[,NODO...]   esegue solo questi nodi (altre macchine o\n"
+"                                 finestre eseguono gli altri; i collegamenti sono tunnel UDP)\n"
+"  hoplab monitor SCENARIO        vista globale di un'esecuzione distribuita\n"
+"  hoplab plan SCENARIO           stampa i comandi per un'esecuzione distribuita\n"
+"  hoplab check [SCENARIO ...]    esegue senza interfaccia e verifica le righe `expect`\n"
+"  hoplab list                    scenari del catalogo\n"
+"  hoplab modules | help MODULO   protocolli e strumenti, e come usarli\n"
+"  hoplab guide [ARGOMENTO]       guida allo studio e programma\n"
+"  hoplab snapshot SCHERMATA      stampa come testo un fotogramma di una schermata: menu,\n"
+"                                 catalog, guide, modules, wizard, demos o uno SCENARIO\n"
+"\n"
+"Opzioni:\n"
+"  --headless        senza interfaccia: stampa il registro eventi (predefinito fuori da un terminale)\n"
+"  --until TEMPO     durata dell'esecuzione senza interfaccia (predefinita: `duration` dello scenario)\n"
+"  --detail 1|2|3    panoramica, messaggi dei protocolli, ogni frame\n"
+"  --speed X         scala dei tempi (0.1 al rallentatore ... 100)\n"
+"  --seed N          seme casuale (stesso seme, stessa esecuzione)\n"
+"  --quiet           senza interfaccia: solo l'esito delle verifiche\n"
+"  --monitor H[:P]   modalità nodo: riferisce a un monitor\n"
+"  --mode M          windows: auto, kitty, tmux, print\n"
+"  --nodes a,b,c     windows: i nodi che hanno una finestra tutta per sé\n"
+"  --hub             modalità nodo: fa anche da monitor per gli altri processi\n"
+"  --baseport N      prima porta UDP usata dai tunnel (monitor: N-1)\n"
+"  --lang xx         lingua (predefinita da HOPLAB_LANG / LANG)\n"
+"  --color QUANDO    auto, always, never, 16 o 256 (NO_COLOR è rispettato)\n"
+"  --jobs N          check: scenari eseguiti in parallelo (predefinito: uno per CPU)\n"
+"  --names           list, modules: solo i nomi, uno per riga\n"
+"  --size LxA        snapshot: dimensioni dello schermo (predefinite 120x36)\n"
+"  --at TEMPO        snapshot: tempo virtuale del fotogramma (predefinito 1s)\n"
+"  --keys \"T ...\"    snapshot: tasti premuti prima (Enter, Tab, Up, C-l, click:X,Y)\n"
+"  --ansi            snapshot: mantiene i colori\n"
+"  --check           snapshot: fallisce se si è disegnato sopra il bordo di un pannello\n"
+"\n"
+"SCENARIO è un file o un nome del catalogo (vedi `hoplab list`); le coppie k=v\n"
+"impostano i parametri dello scenario. Ambiente: HOPLAB_COLOR, NO_COLOR, HOPLAB_ASCII,\n"
+"HOPLAB_MOUSE, HOPLAB_LANG, HOPLAB_HOME.\n"
+
+#: src/main.c:413
+msgid "labs"
+msgstr "laboratori"
+
+#: src/main.c:414
+msgid "start one with: hoplab run NAME   (or just hoplab, for the menu)"
+msgstr "avviane uno con: hoplab run NOME   (o solo hoplab, per il menu)"
+
+#: src/main.c:640
+msgid "passed"
+msgstr "superati"
+
+#: src/main.c:641
+msgid "in parallel"
+msgstr "in parallelo"
+
+#: src/main.c:662
+msgid "see `hoplab modules`"
+msgstr "vedi `hoplab modules`"
+
+#: src/main.c:726
+msgid "expected WIDTHxHEIGHT"
+msgstr "atteso LARGHEZZAxALTEZZA"
+
+#: src/main.c:748
+msgid "could not draw the screen"
+msgstr "impossibile disegnare la schermata"
+
+#: src/main.c:779
+msgid "unknown value"
+msgstr "valore sconosciuto"
+
+#: src/main.c:783
+msgid "unknown option, or missing value:"
+msgstr "opzione sconosciuta, o valore mancante:"
+
+#: src/main.c:784
+msgid "see `hoplab help`"
+msgstr "vedi `hoplab help`"
+
+#: src/menu.c:304
+msgid "a whole number from %d to %d"
+msgstr "un numero intero da %d a %d"
+
+#: src/menu.c:310
+msgid "a probability from 0 to 1, such as 0.05"
+msgstr "una probabilità da 0 a 1, come 0.05"
+
+#: src/menu.c:312
+msgid "a time, such as 10ms or 2s"
+msgstr "un tempo, come 10ms o 2s"
+
+#: src/menu.c:314
+msgid "a rate in bit/s, such as 10M or 512k"
+msgstr "una velocità in bit/s, come 10M o 512k"
+
+#: src/menu.c:317
+msgid "a name is needed"
+msgstr "serve un nome"
+
+#: src/menu.c:320
+msgid "letters, digits, - _ and . only"
+msgstr "solo lettere, cifre, - _ e ."
+
+#: src/menu.c:326
+msgid "empty, or a whole number"
+msgstr "vuoto, o un numero intero"
+
+#: src/menu.c:331
+msgid "empty, or a number above 0, such as 0.1 or 2"
+msgstr "vuoto, o un numero maggiore di 0, come 0.1 o 2"
+
+#: src/menu.c:333
+msgid "this cannot be empty"
+msgstr "non può essere vuoto"
+
+#: src/menu.c:468
+msgid "move"
+msgstr "sposta"
+
+#: src/menu.c:468
+msgid "choose"
+msgstr "scegli"
+
+#: src/menu.c:469
+msgid "next"
+msgstr "avanti"
+
+#: src/menu.c:469
+msgid "cancel"
+msgstr "annulla"
+
+#: src/menu.c:470
+msgid "type"
+msgstr "scrivi"
+
+#: src/menu.c:470
+msgid "edit"
+msgstr "modifica"
+
+#: src/menu.c:472
+msgid "buttons"
+msgstr "pulsanti"
+
+#: src/menu.c:473
+msgid "confirm"
+msgstr "conferma"
+
+#: src/menu.c:600
+msgid "close"
+msgstr "chiudi"
+
+#: src/menu.c:663
+msgid "Run"
+msgstr "Esecuzione"
+
+#: src/menu.c:668
+msgid "automatic"
+msgstr "automatica"
+
+#: src/menu.c:670
+msgid "new each run"
+msgstr "nuovo a ogni esecuzione"
+
+#: src/menu.c:672
+msgid "Cancel"
+msgstr "Annulla"
+
+#: src/menu.c:759
+msgid "cannot write"
+msgstr "impossibile scrivere"
+
+#: src/menu.c:810
+msgid "Monitor"
+msgstr "Monitor"
+
+#: src/menu.c:945
+msgid "/ to search: title, topic, file"
+msgstr "/ per cercare: titolo, argomento, file"
+
+#: src/menu.c:970
+msgid "Esc clears the search · Tab changes layer"
+msgstr "Esc cancella la ricerca · Tab cambia livello"
+
+#: src/menu.c:1056
+msgid "more in the launch form"
+msgstr "altri nel modulo di avvio"
+
+#: src/menu.c:1066
+msgid "configure and start"
+msgstr "configura e avvia"
+
+#: src/menu.c:1073
+msgid "start"
+msgstr "avvia"
+
+#: src/menu.c:1074
+msgid "description"
+msgstr "descrizione"
+
+#: src/menu.c:1330
+msgid "Shape"
+msgstr "Forma"
+
+#: src/menu.c:1340
+msgid "Protocols"
+msgstr "Protocolli"
+
+#: src/menu.c:1601
+msgid "Channel"
+msgstr "Canale"
+
+#: src/menu.c:1605
+msgid "Sender"
+msgstr "Mittente"
+
+#: src/menu.c:1609
+msgid "the default text"
+msgstr "il testo predefinito"
+
+#: src/menu.c:1655
+msgid "path/to/file.nl, or a name such as 101-ping"
+msgstr "percorso/del/file.nl, o un nome come 101-ping"
+
+#: src/menu.c:1656
+msgid "A .nl file is plain text: docs/scenario-format.md describes it."
+msgstr "Un file .nl è testo semplice: lo descrive docs/scenario-format.md."
+
+#: src/menu.c:1771
+msgid "open"
+msgstr "apri"
+
+#: src/menu.c:1771
+msgid "jump"
+msgstr "salta"
+
+#: src/menu.c:1829
+msgid "guide topics"
+msgstr "argomenti della guida"
+
+#: src/menu.c:1829
+msgid "modules"
+msgstr "moduli"
+
+#: src/ui.c:899
+msgid "(nothing logged yet at this detail level)"
+msgstr "(ancora nulla registrato a questo livello di dettaglio)"
+
+#: src/ui.c:921
+msgid "End: newest"
+msgstr "Fine: i più recenti"
+
+#: src/ui.c:1136
+msgid "more: zoom with z"
+msgstr "altro: ingrandisci con z"
+
+#: src/ui.c:1362
+msgid "Time"
+msgstr "Tempo"
+
+#: src/ui.c:1367
+msgid "What you see"
+msgstr "Cosa vedi"
+
+#: src/ui.c:1372
+msgid "Moving around"
+msgstr "Spostarsi"
+
+#: src/ui.c:1376
+msgid "scroll a page (End: back to the newest)"
+msgstr "scorre di una pagina (Fine: torna ai più recenti)"
+
+#: src/ui.c:1377
+msgid "mouse"
+msgstr "mouse"
+
+#: src/ui.c:1377
+msgid "click a node, a tab or a key; the wheel scrolls"
+msgstr "clic su un nodo, una scheda o un tasto; la rotella scorre"
+
+#: src/ui.c:1379
+msgid "open / close the dissection of the selected frame"
+msgstr "apre / chiude la dissezione del frame selezionato"
+
+#: src/ui.c:1380
+msgid "previous / next field, its bytes highlighted"
+msgstr "campo precedente / successivo, con i suoi byte evidenziati"
+
+#: src/ui.c:1381
+msgid "Acting on the lab"
+msgstr "Agire sul laboratorio"
+
+#: src/ui.c:1384
+msgid "redraw the screen"
+msgstr "ridisegna lo schermo"
+
+#: src/ui.c:1421
+msgid "any key closes this help"
+msgstr "un tasto qualsiasi chiude questo aiuto"
+
+#: src/ui.c:1457
+msgid "paused"
+msgstr "in pausa"
+
+#: src/ui.c:1457
+msgid "running"
+msgstr "in corso"
+
+#: src/ui.c:1471
+msgid "monitor"
+msgstr "monitor"
+
+#: src/ui.c:1515
+msgid "resume"
+msgstr "riprendi"
+
+#: src/ui.c:1526
+msgid "dissect"
+msgstr "seziona"
+
+#: src/ui.c:1807
+msgid "pause first (space), then . advances one event at a time"
+msgstr "prima metti in pausa (spazio), poi . avanza di un evento alla volta"
+
+#: src/ui.c:1834
+msgid "%s recovered"
+msgstr "%s ripristinato"
+
+#: src/ui.c:1834
+msgid "%s crashed"
+msgstr "%s guasto"
+
+#: src/ui.c:1836
+msgid "this node runs in another process"
+msgstr "questo nodo è eseguito in un altro processo"

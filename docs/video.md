@@ -5,12 +5,17 @@ Everything in `media/` is generated from the program itself and can be rebuilt:
 ```sh
 make
 python3 tools/media/record.py          # needs tmux, ffmpeg, rsvg-convert, Pillow, numpy, DejaVu fonts
+python3 tools/media/record.py --no-video   # only the stills, the preview and the social card
 ```
+
+`--no-video` leaves the video, the soundtrack and the video's thumbnail as
+they are, so that they keep matching the published video; use it after a
+change to the interface.
 
 | File | What it is |
 |---|---|
 | `media/logo.svg`, `logo.png` | the logo (hand-written SVG) |
-| `media/thumbnail.png` | 1280×720 thumbnail for the video |
+| `media/thumbnail.png` | 1280×720 thumbnail for the video (the interface as recorded in the video) |
 | `media/social-card.png` | 1280×720 card for link previews (repository "social preview") |
 | `media/preview.gif` | silent 15-second preview used at the top of the README |
 | `media/hoplab-demo.mp4` | the one-minute demo, 1920×1080, with the soundtrack |

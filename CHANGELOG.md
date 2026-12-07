@@ -1,5 +1,69 @@
 # Changelog
 
+## Unreleased
+
+### Interface
+
+- **A new look throughout**: a top bar with the lab's progress along its
+  timeline, its state and clock; panels with titles, scroll bars and
+  highlighted focus; packets on the map labelled with their direction, never
+  drawn over a node, a queue or another packet; a bottom bar of key hints
+  that adapts to the view; messages that confirm a command or explain an
+  error.
+- **Every screen adapts to the window**, from 80×24 up: columns that size
+  themselves to what they hold (routes, packets, hex dump), the help in one
+  or two columns, the catalog side by side or stacked; below 44×12 a notice
+  instead of a broken frame. The screen is redrawn after a resize, and
+  Ctrl+L redraws it at any time.
+- **Mouse**: click a node, a tab, a packet, a topic, a choice, a button or a
+  key in the bottom bar; the wheel scrolls.
+- **Menu**: a new home screen; the catalog with search (type to start),
+  filters by layer and a detail pane; forms with sections, scrolling,
+  inline validation that says what is expected, and the whole label of a
+  field when it does not fit; dialogs over a dimmed screen. Esc goes back
+  and never quits.
+- **Study guide**: search across topics, clickable depths and labs, scroll
+  bars, one pane on narrow windows.
+- **Input**: a line editor everywhere text is typed (cursor keys, Home/End,
+  Ctrl+A/E/U/K/W, UTF-8), command history in the lab, every key spelling of
+  xterm, rxvt, tmux and the Linux console.
+- **Terminals**: 256 colours, 16 colours on the Linux console (with the
+  line drawing of its font), ASCII when there is no UTF-8 locale, no colour
+  with `NO_COLOR` or `--color never`. `HOPLAB_COLOR`, `HOPLAB_ASCII` and
+  `HOPLAB_MOUSE` override the detection.
+- **The command line**: colour on a terminal (and only there: piped output
+  is unchanged); `--color`, `--no-color`, `-V`; unknown options and missing
+  values are reported; `check` runs the labs in parallel (`--jobs`) with a
+  progress bar; `list --names` and `modules --names` for scripts.
+- **`hoplab snapshot`** draws any screen off-screen and prints it as text or
+  with colours (`--size`, `--at`, `--keys`, `--ansi`), and with `--check`
+  finds anything drawn over the border of a panel.
+
+### Fixes
+
+- The log no longer loses its protocol lines in busy labs: the per-frame
+  lines of detail 3 have a ring of their own, so a TCP transfer of thousands
+  of segments leaves the story of detail 1 and 2 intact.
+- F1 on the Linux console opens the help.
+
+### Packaging and documentation
+
+- `make install` and `make uninstall` (`PREFIX`, `DESTDIR`): the program,
+  the labs, the guide and the catalogs under `share/hoplab`, a man page, and
+  completion for bash, zsh and fish (`contrib/completions/`).
+- README: terminal support, installation, tests; screenshots and preview
+  recorded again with the new interface (`tools/media/record.py --no-video`
+  leaves the published video alone).
+
+### Tests
+
+- Unit tests of the terminal layer and the interface helpers (`make unit`).
+- The command line (`tests/cli.sh`), the layout of every screen at several
+  sizes in both languages (`tests/layout.sh`, more than 4500 screens), and a
+  real terminal in tmux (`tests/tui.sh`).
+- `make test` runs the quick ones; `make regress` all of them, the interface
+  and the unit tests also under the sanitizers.
+
 ## 1.0.0 — 2026-11-25
 
 First release of hoplab, a network laboratory in the terminal.

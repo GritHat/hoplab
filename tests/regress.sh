@@ -14,6 +14,13 @@
 #  5. the classic demos: a real transfer over UDP for each protocol
 #  6. translations: no missing or stale entry in locale/it; every guide
 #     topic exists in both languages and names labs that exist
+#  7. unit tests of the terminal layer and the interface helpers (also under
+#     the sanitizers)
+#  8. the command line: exit codes, errors, colour, every subcommand
+#  9. layout: every lab and every menu screen at several sizes, in English
+#     and in Italian, nothing drawn over a panel border
+# 10. a real terminal (tmux): sizes, Linux console, no colour, no UTF-8,
+#     resize, quitting gives the terminal back
 set -u
 cd "$(dirname "$0")/.."
 BIN=./hoplab
@@ -64,6 +71,15 @@ if [ "$QUICK" != quick ]; then
                 bad "sanitizer run of $(basename "$f")"
             grep -q "runtime error\|AddressSanitizer" "$TMP/out" && bad "sanitizer report in $(basename "$f"): $(grep -m1 'runtime error\|ERROR' "$TMP/out")"
         done
+        # the interface too: every menu screen and a lab in several views
+        for t in menu catalog guide modules wizard demos open 101-ping 320-tcp-congestion 380-raft-election; do
+            for k in "" "Tab" "p Up Enter ] ]" "s" "g" "?" "/ tcp" "Down Down Enter"; do
+                total=$((total + 1))
+                ASAN_OPTIONS=detect_leaks=0 HOPLAB_HOME=$PWD "$TMP/san" snapshot "$t" --size 100x30 --keys "$k" \
+                    --check >"$TMP/out" 2>&1 || bad "sanitizer snapshot $t [$k]: $(tail -1 "$TMP/out")"
+                grep -q "runtime error\|AddressSanitizer" "$TMP/out" && bad "sanitizer report in snapshot $t [$k]"
+            done
+        done
     else
         bad "sanitizer build: $(head -3 "$TMP/cc")"
     fi
@@ -102,6 +118,50 @@ for f in guide/en/*.md; do
         [ -e "scenarios/$lab.nl" ] || bad "$(basename "$f") names a lab that does not exist: $lab"
     done
 done
+
+# a script of its own: one check here, its failures printed
+suite() {
+    local name=$1; shift
+    total=$((total + 1))
+    if ! "$@" >"$TMP/out" 2>&1; then
+        bad "$name: $(grep -m1 'FAIL' "$TMP/out" || tail -1 "$TMP/out")"
+        grep 'FAIL' "$TMP/out" | sed -n '2,10p'
+    else
+        note "   $name: $(tail -1 "$TMP/out")"
+    fi
+}
+
+note "== 7. unit tests"
+if [ -x build/unit ] || make -s build/unit >/dev/null 2>&1; then
+    suite "unit" ./build/unit
+else
+    total=$((total + 1)); bad "unit tests: build failed"
+fi
+if [ "$QUICK" != quick ]; then
+    if gcc -std=c11 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -D_DEFAULT_SOURCE -I. -Isrc \
+           tests/unit/unit.c $(ls src/*.c | grep -v src/main.c) rdt.c channel.c tui.c i18n.c -lm -o "$TMP/unit-san" 2>"$TMP/cc"; then
+        suite "unit (sanitizers)" env ASAN_OPTIONS=detect_leaks=0 "$TMP/unit-san"
+    else
+        total=$((total + 1)); bad "unit sanitizer build: $(head -3 "$TMP/cc")"
+    fi
+fi
+
+note "== 8. command line"
+suite "cli" tests/cli.sh
+
+note "== 9. layout"
+if [ "$QUICK" = quick ]; then
+    suite "layout (en)" tests/layout.sh quick
+    suite "layout (it)" env HOPLAB_TEST_LANG=it tests/layout.sh quick
+else
+    suite "layout (en)" tests/layout.sh
+    suite "layout (it)" env HOPLAB_TEST_LANG=it tests/layout.sh
+fi
+
+if [ "$QUICK" != quick ]; then
+    note "== 10. a real terminal (tmux)"
+    suite "tui" tests/tui.sh
+fi
 
 note ""
 note "$total checks, $fail failed"

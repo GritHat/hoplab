@@ -1310,9 +1310,10 @@ int nl_expect_check(int print)
             continue;                   /* checked by the process running the node */
         if (!ok)
             failed++;
-        if (print)
-            printf("  %s  %s %s %s %g   (%s %g)\n", ok ? "ok  " : "FAIL", e->node, e->name, e->op, e->v,
-                   _("got"), v);
+        /* the same text with or without colour: tests read it */
+        if (print == 1 || (print == 2 && !ok))
+            tui_fprintf(stdout, "  %s" T_RESET "  %s %s %s %g   " T_DIM "(%s %g)" T_RESET "\n",
+                        ok ? T_OK "ok  " : T_ERR T_BOLD "FAIL", e->node, e->name, e->op, e->v, _("got"), v);
     }
     return failed;
 }

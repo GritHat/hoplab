@@ -14,7 +14,16 @@
   <a href="#avvio-rapido">Avvio rapido</a> ·
   <a href="#che-cosa-contiene">Che cosa contiene</a> ·
   <a href="#la-guida-di-studio">Guida di studio</a> ·
+  <a href="#terminali">Terminali</a> ·
   <a href="docs/">Documentazione</a>
+</p>
+
+<p align="center">
+  <img alt="C11, senza dipendenze" src="https://img.shields.io/badge/C11-senza%20dipendenze-5fafff">
+  <img alt="Linux" src="https://img.shields.io/badge/piattaforma-Linux-87d787">
+  <img alt="78 laboratori" src="https://img.shields.io/badge/laboratori-78-ffd75f">
+  <img alt="Inglese e italiano" src="https://img.shields.io/badge/lingue-EN%20%C2%B7%20IT-ff87d7">
+  <a href="LICENSE"><img alt="Apache License 2.0" src="https://img.shields.io/badge/licenza-Apache%202.0-blue"></a>
 </p>
 
 <p align="center">
@@ -55,8 +64,14 @@ oppure direttamente un laboratorio:
 ./hoplab run 101-ping                  # esegue un laboratorio in questa finestra
 ./hoplab run 320-tcp-congestion cc=cubic   # i laboratori hanno parametri
 ./hoplab guide                         # la guida di studio
-make test                              # tutti i laboratori, senza interfaccia, con le verifiche
-make regress                           # la suite di regressione completa (tests/)
+```
+
+Per installarlo (il programma, i laboratori e la guida, una pagina di manuale
+e il completamento per bash, zsh e fish):
+
+```sh
+make install                    # in /usr/local (con sudo)
+make install PREFIX=~/.local    # oppure solo per te
 ```
 
 Dentro un laboratorio: `spazio` mette in pausa, `.` avanza di un passo, `+`/`-`
@@ -64,7 +79,9 @@ cambiano la velocità, `1 2 3` scelgono il livello di dettaglio, `n` seleziona
 il nodo successivo, `l p s g u` cambiano la vista in basso (registro,
 pacchetti, diagramma di sequenza, grafici, guida), `:` apre una riga di
 comando (`h1 ping h2`, `link r1 r2 down`, `link h1 r1 loss=0.3`,
-`node n3 down`), `?` elenca tutti i tasti.
+`node n3 down`), `?` elenca tutti i tasti. Funziona anche il mouse: un clic
+seleziona un nodo, una scheda, un pacchetto o un tasto della barra in basso;
+la rotella scorre.
 
 L'interfaccia è in italiano se il sistema è in italiano; altrimenti
 `HOPLAB_LANG=it ./hoplab` oppure `./hoplab --lang it`.
@@ -170,6 +187,37 @@ direttamente:
 [docs/reliable-transfer.md](docs/reliable-transfer.md) descrive i protocolli e
 tutte le opzioni.
 
+## Terminali
+
+hoplab guarda il terminale in cui gira e disegna con ciò che trova:
+
+| Terminale | Che cosa si ottiene |
+|---|---|
+| 256 colori e UTF-8: ciò che offre la maggior parte degli emulatori di terminale, e tmux o screen al loro interno | tutti i colori, linee e simboli Unicode, mouse |
+| la console di Linux (`TERM=linux`) | 16 colori, le linee del font della console |
+| senza localizzazione UTF-8 (`LANG=C`) | solo ASCII |
+| `NO_COLOR` impostata | nessun colore |
+| `TERM=dumb`, o non un terminale (una pipe, un file) | `hoplab run` stampa il registro degli eventi come testo semplice |
+
+Ogni schermata si adatta alle dimensioni della finestra, da 80×24 in su; sotto
+44×12 ne chiede una più grande. Quando il rilevamento sbaglia:
+
+| Impostazione | Effetto |
+|---|---|
+| `--color auto\|always\|never\|16\|256`, `HOPLAB_COLOR` | colori |
+| `NO_COLOR=1` | nessun colore ([no-color.org](https://no-color.org)) |
+| `HOPLAB_ASCII=1` | solo caratteri ASCII |
+| `HOPLAB_MOUSE=0` | lascia il mouse al terminale (per selezionare il testo) |
+
+`hoplab snapshot` disegna una schermata qualsiasi fuori dallo schermo e la
+stampa come testo (con `--ansi`, a colori), per un documento o una
+segnalazione di errore:
+
+```sh
+./hoplab snapshot 101-ping --size 100x30 --at 3s --keys "p Up Enter"
+./hoplab snapshot catalog --size 80x24
+```
+
 ## Lingue
 
 Il testo è in inglese nel sorgente e tradotto con normali cataloghi PO
@@ -185,8 +233,9 @@ src/            hoplab: nucleo (eventi, collegamenti, stack, scenari, interfacci
 scenarios/      il catalogo (*.nl)
 guide/en, it/   la guida di studio (Markdown)
 locale/         cataloghi dei messaggi (PO) e il modello hoplab.pot
-docs/           linguaggio degli scenari, scrittura di moduli, esecuzione distribuita, demo classiche
-tests/          suite di regressione e varianti dei parametri
+docs/           linguaggio degli scenari, scrittura di moduli, esecuzione distribuita, demo classiche, pagina di manuale
+tests/          suite di regressione, test unitari, di impaginazione, della riga di comando e del terminale
+contrib/        completamento per bash, zsh e fish
 tools/          estrazione delle stringhe, compilazione di un solo modulo, produzione di immagini e video
 media/          logo, schermate, anteprima, video, colonna sonora
 *.c *.h demo.sh le demo classiche di trasferimento affidabile e la libreria per il terminale
@@ -200,10 +249,21 @@ agganci sui pacchetti, analizzatori, contatori, grafici e un pannello
 nell'interfaccia. [docs/writing-modules.md](docs/writing-modules.md) mostra un
 esempio completo.
 
+## Test
+
+```sh
+make test       # test unitari, la riga di comando, l'impaginazione di ogni laboratorio, le verifiche di ogni laboratorio
+make regress    # tutto: cinque semi, oltre 700 varianti dei parametri, sanitizer, più processi,
+                # le demo classiche, entrambe le lingue, migliaia di schermate, un terminale vero (tmux)
+```
+
+Che cosa coprono le suite è descritto in [tests/README.md](tests/README.md).
+
 ## Requisiti e limiti
 
-- Linux (usa `/proc/self/exe`, `poll`, un terminale UTF-8 a 256 colori), un
-  compilatore C11 e `make`. `tmux` o `kitty` per le finestre affiancate.
+- Linux (usa `/proc/self/exe` e `poll`), un compilatore C11 e `make`; un
+  terminale qualsiasi (vedi [Terminali](#terminali)). `tmux` o `kitty` per le
+  finestre affiancate.
   Python 3, Pillow, numpy e ffmpeg solo per rigenerare immagini e video.
 - È un emulatore didattico, non un simulatore di prestazioni: al massimo 64
   nodi e 160 collegamenti per laboratorio, e alcuni protocolli sono volutamente
@@ -211,7 +271,6 @@ esempio completo.
   router per AS, OSPF ha una sola area e nessun designated router, TCP non ha
   i timestamp). I frame sono veri, i cavi no: nulla tocca la rete reale
   tranne i tunnel UDP delle modalità a più processi.
-</content>
 
 ## Licenza
 

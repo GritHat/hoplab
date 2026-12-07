@@ -174,3 +174,7 @@ msgstr "riscontri"
 msgid "delay"
 msgstr "ritardo"
 
+
+#: tui.c:1953
+msgid "enlarge the window or make the font smaller"
+msgstr "allarga la finestra o rimpicciolisci il carattere"

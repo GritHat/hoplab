@@ -765,13 +765,11 @@ static void dg_input(const uint8_t *b, ssize_t n, const struct sockaddr_in *from
     }
 
     if (type == DG_LOG && W.mon_listen >= 0) {
-        nl_logrec *r = &W.logs[W.log_seq % NL_LOG_RING];
+        nl_logrec *r = nl_log_new(hops);
 
-        r->seq = W.log_seq++;
         r->t = W.now;
         r->node = (short)(link >= 0 && link < W.nnodes ? link : -1);
         r->layer = (uint8_t)dir;
-        r->level = (uint8_t)hops;
         r->pkt_id = id;
         snprintf(r->text, sizeof(r->text), "%.*s", len, (const char *)b + DG_HDR);
         return;

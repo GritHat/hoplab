@@ -2,7 +2,8 @@
  * ui.c - The interactive interface of a running lab: topology map with
  *        packets in flight, node inspector, event log, packet list with
  *        dissection and hex dump, sequence diagram, graphs, guide, and a
- *        command line. One code path serves `run`, `node` and `monitor`.
+ *        command line. One code path serves `run`, `node` and `monitor`,
+ *        and `snapshot` draws the same screen off-screen.
  */
 #include "nl_int.h"
 #include "rdt.h"
@@ -17,14 +18,23 @@
 enum { F_MAP, F_NODE, F_BOTTOM, F_COUNT };
 enum { B_LOG, B_PACKETS, B_SEQ, B_GRAPHS, B_GUIDE, B_COUNT };
 
+/* clickable regions of this screen (tui_region ids) */
+enum { R_MAP = 1, R_NODEP, R_BOTTOM, R_HELP, R_BTAB = 100, R_NTAB = 200, R_NODE_AT = 300, R_PKT_ROW = 1000 };
+
+#define MAX_PKT_ROWS 200
+
+int nl_offscreen;
+
 static struct {
     int      focus, zoom;
+    int      upper;                     /* compact layout: the panel shown above the bottom one */
     int      sel;                       /* selected node */
     int      node_tab, node_scroll;
     int      btab;
     int      log_off;                   /* lines scrolled back from the tail */
     int      log_only_node;
     uint64_t pkt_sel;                   /* selected capture (0 = follow the newest) */
+    uint64_t pkt_row[MAX_PKT_ROWS];     /* capture shown on each row of the list */
     int      pkt_detail, field_sel;
     int      guide_scroll;
     int      autoskip;
@@ -49,68 +59,66 @@ static struct {
 
 int nl_key(void)
 {
-    int c = tui_key(), c2, c3;
+    return tui_key();
+}
 
-    if (c != 27)
-        return c == '\r' ? NK_ENTER : c == 8 ? NK_BACKSPACE : c;
-    c2 = tui_key();
-    if (c2 < 0)
-        return NK_ESC;
-    if (c2 != '[' && c2 != 'O')
-        return NK_ESC;
-    c3 = tui_key();
-    switch (c3) {
-    case 'A': return NK_UP;
-    case 'B': return NK_DOWN;
-    case 'C': return NK_RIGHT;
-    case 'D': return NK_LEFT;
-    case 'H': return NK_HOME;
-    case 'F': return NK_END;
-    case 'Z': return NK_BTAB;
-    case '1': case '7': tui_key(); return NK_HOME;
-    case '4': case '8': tui_key(); return NK_END;
-    case '3': tui_key(); return NK_DEL;
-    case '5': tui_key(); return NK_PGUP;
-    case '6': tui_key(); return NK_PGDN;
-    default:  return -1;
-    }
+static int is_cont(char c)
+{
+    return ((unsigned char)c & 0xC0) == 0x80;
 }
 
 int nl_line_edit(char *buf, size_t size, int *cursor, int key)
 {
     size_t len = strlen(buf);
-    int cur = *cursor > (int)len ? (int)len : *cursor;
+    int cur = *cursor < 0 ? 0 : *cursor > (int)len ? (int)len : *cursor;
+    char enc[5];
+    int el;
 
+    while (cur > 0 && cur < (int)len && is_cont(buf[cur]))
+        cur--;                              /* always on the first byte of a character */
     if (key == NK_LEFT) {
-        while (cur > 0 && ((unsigned char)buf[--cur] & 0xC0) == 0x80)
-            ;
+        if (cur > 0)
+            while (--cur > 0 && is_cont(buf[cur]))
+                ;
     } else if (key == NK_RIGHT) {
         if (cur < (int)len)
-            cur++;
-        while (cur < (int)len && ((unsigned char)buf[cur] & 0xC0) == 0x80)
-            cur++;
-    } else if (key == NK_HOME) {
+            while (++cur < (int)len && is_cont(buf[cur]))
+                ;
+    } else if (key == NK_HOME || key == TK_CTRL('a')) {
         cur = 0;
-    } else if (key == NK_END) {
+    } else if (key == NK_END || key == TK_CTRL('e')) {
         cur = (int)len;
     } else if (key == NK_BACKSPACE) {
         int start = cur;
-        while (start > 0 && ((unsigned char)buf[--start] & 0xC0) == 0x80)
-            ;
+        if (start > 0)
+            while (--start > 0 && is_cont(buf[start]))
+                ;
         memmove(buf + start, buf + cur, len - (size_t)cur + 1);
         cur = start;
     } else if (key == NK_DEL) {
-        int end = cur < (int)len ? cur + 1 : cur;
-        while (end < (int)len && ((unsigned char)buf[end] & 0xC0) == 0x80)
-            end++;
+        int end = cur;
+        if (end < (int)len)
+            while (++end < (int)len && is_cont(buf[end]))
+                ;
         memmove(buf + cur, buf + end, len - (size_t)end + 1);
-    } else if (key == 21) {             /* Ctrl+U */
+    } else if (key == TK_CTRL('u')) {
         buf[0] = '\0';
         cur = 0;
-    } else if (key >= 32 && key < 256 && key != 127) {
-        if (len + 1 < size) {
-            memmove(buf + cur + 1, buf + cur, len - (size_t)cur + 1);
-            buf[cur++] = (char)key;
+    } else if (key == TK_CTRL('k')) {
+        buf[cur] = '\0';
+    } else if (key == TK_CTRL('w')) {
+        int start = cur;
+        while (start > 0 && buf[start - 1] == ' ')
+            start--;
+        while (start > 0 && buf[start - 1] != ' ')
+            start--;
+        memmove(buf + start, buf + cur, len - (size_t)cur + 1);
+        cur = start;
+    } else if ((el = tui_key_utf8(key, enc)) > 0) {
+        if (len + (size_t)el < size) {      /* a character goes in whole or not at all */
+            memmove(buf + cur + el, buf + cur, len - (size_t)cur + 1);
+            memcpy(buf + cur, enc, (size_t)el);
+            cur += el;
         }
     } else {
         return 0;
@@ -119,15 +127,90 @@ int nl_line_edit(char *buf, size_t size, int *cursor, int key)
     return 1;
 }
 
-/* Number of characters (not bytes) before byte offset n */
-static int char_col(const char *s, int n)
+/* Columns taken by the first n bytes of s */
+static int cols_before(const char *s, int n)
 {
-    int col = 0, i;
+    char tmp[512];
 
-    for (i = 0; i < n && s[i]; i++)
-        if (((unsigned char)s[i] & 0xC0) != 0x80)
-            col++;
-    return col;
+    if (n <= 0)
+        return 0;
+    if (n >= (int)sizeof(tmp))
+        n = (int)sizeof(tmp) - 1;
+    memcpy(tmp, s, (size_t)n);
+    tmp[n] = '\0';
+    return tui_text_width(tmp);
+}
+
+void nl_ui_input(int x, int y, int w, const char *buf, int cursor, tstyle st, int focused, const char *placeholder)
+{
+    int cc = cols_before(buf, cursor), first = 0, col = 0, len = (int)strlen(buf);
+    const char *s = buf;
+    char ch[5] = " ";
+
+    if (w <= 0)
+        return;
+    tui_fill(x, y, w, 1, st);
+    if (!buf[0] && placeholder && !focused) {
+        tui_print(x, y, w, TS(C_FAINT, st.bg, TA_ITALIC), "%s", placeholder);
+        return;
+    }
+    /* scroll sideways to keep the cursor in view */
+    if (cc > w - 1)
+        first = cc - (w - 1);
+    while (*s) {
+        int n = 1, cw;
+        char g[5];
+        while (n < 4 && is_cont(s[n]))
+            n++;
+        memcpy(g, s, (size_t)n);
+        g[n] = '\0';
+        cw = tui_text_width(g);
+        if (col >= first && col - first + cw <= w)
+            tui_put(x + col - first, y, st, g);
+        col += cw;
+        s += n;
+    }
+    if (first > 0)
+        tui_put(x, y, TS(C_DIM, st.bg, 0), "…");
+    if (!focused)
+        return;
+    if (cursor < len) {
+        int n = 1;
+        while (n < 4 && cursor + n < len && is_cont(buf[cursor + n]))
+            n++;
+        memcpy(ch, buf + cursor, (size_t)n);
+        ch[n] = '\0';
+    }
+    tui_put(x + cc - first, y, TS(16, C_BRIGHT, 0), ch);
+}
+
+/* Key names for `snapshot --keys`: one character, or Up Down Left Right
+ * PgUp PgDn Home End Enter Esc Tab BTab Space Del Backspace F1, C-x */
+int nl_key_name(const char *tok)
+{
+    static const struct { const char *name; int key; } names[] = {
+        { "Up", NK_UP }, { "Down", NK_DOWN }, { "Left", NK_LEFT }, { "Right", NK_RIGHT },
+        { "PgUp", NK_PGUP }, { "PgDn", NK_PGDN }, { "PageUp", NK_PGUP }, { "PageDown", NK_PGDN },
+        { "Home", NK_HOME }, { "End", NK_END }, { "Enter", NK_ENTER }, { "Esc", NK_ESC }, { "Escape", NK_ESC },
+        { "Tab", NK_TAB }, { "BTab", NK_BTAB }, { "Space", ' ' }, { "Del", NK_DEL }, { "Backspace", NK_BACKSPACE },
+        { "BSpace", NK_BACKSPACE }, { "F1", NK_F1 },
+    };
+    size_t i;
+    tui_mouse_ev m;
+    int used;
+
+    if (!tok || !*tok)
+        return TK_NONE;
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (strcmp(tok, names[i].name) == 0)
+            return names[i].key;
+    if (tok[0] == 'C' && tok[1] == '-' && tok[2] && !tok[3])
+        return TK_CTRL(tok[2]);
+    i = strlen(tok);
+    {
+        int k = tui_key_parse((const unsigned char *)tok, (int)i, &used, &m);
+        return used == (int)i && k != TK_MORE ? k : TK_NONE;
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -178,6 +261,8 @@ void nl_ui_graph(int x, int y, int w, int h, const nl_series *s, short color, co
         double v = s->v[k];
 
         c = (int)((double)(s->t[k] - t0) / (double)(t1 - t0) * (gw - 1));
+        if (c < 0) c = 0;
+        if (c >= gw) c = gw - 1;
         if (v > col[c])
             col[c] = (float)v;
         if (v > vmax)
@@ -192,6 +277,7 @@ void nl_ui_graph(int x, int y, int w, int h, const nl_series *s, short color, co
               title ? title : s->name, last, nl_time_str(t0), nl_time_str(t1));
     tui_print(x, y + 1, 7, ST(C_FAINT), "%6.4g", vmax);
     tui_print(x, y + gh, 7, ST(C_FAINT), "%6.4g", vmin);
+    tui_vline(x + 7, y + 1, gh, ST(C_FAINT), "│");
     for (c = 0; c < gw; c++) {
         double f = col[c] < 0 ? 0 : (col[c] - vmin) / (vmax - vmin) * gh;
         int r;
@@ -247,14 +333,19 @@ static double auto_speed(void)
     return sum > 1.0 ? 1.0 : sum < 1e-4 ? 1e-4 : sum;
 }
 
-static void advance(double real_ms)
+static void announce_notes(void)
 {
-    nl_time target;
-
     while (U.note_idx < W.nnotes && W.notes[U.note_idx].t <= W.now) {
         nl_log(NULL, NL_L_SIM, 1, 0, T_TIME "▸ " T_RESET T_BOLD "%s", W.notes[U.note_idx].text);
         U.cur_note = U.note_idx++;
     }
+}
+
+static void advance(double real_ms)
+{
+    nl_time target;
+
+    announce_notes();
     if (W.paused || W.waiting)
         return;
     target = W.now + (nl_time)(real_ms * 1000.0 * W.speed);
@@ -270,6 +361,18 @@ static void advance(double real_ms)
     nl_step(target);
 }
 
+/* "12.345 ms" below ten seconds, "123.4567 s" after: fixed width, no jitter */
+static const char *clock_str(nl_time t)
+{
+    static char b[32];
+
+    if (t < NL_SEC(10))
+        snprintf(b, sizeof(b), "%9.3f ms", t / 1000.0);
+    else
+        snprintf(b, sizeof(b), "%10.4f s", t / 1e6);
+    return b;
+}
+
 /* ------------------------------------------------------------------ */
 /* Map                                                                */
 /* ------------------------------------------------------------------ */
@@ -282,6 +385,11 @@ static short node_color(const nl_node *n)
 static const char *node_glyph(const nl_node *n)
 {
     return !n->up ? "✗" : n->kind == NL_ROUTER ? "◆" : n->kind == NL_SWITCH ? "▣" : "●";
+}
+
+static const char *kind_name(const nl_node *n)
+{
+    return n->kind == NL_ROUTER ? _("router") : n->kind == NL_SWITCH ? _("switch") : _("host");
 }
 
 static void node_xy(const nl_node *n, int x, int y, int w, int h, int *cx, int *cy)
@@ -311,16 +419,81 @@ static void draw_line(int x0, int y0, int x1, int y1, tstyle st)
     }
 }
 
+/* Arrow that tells which way a frame moves */
+static const char *dir_arrow(int ax, int ay, int bx, int by)
+{
+    if (abs(bx - ax) >= 2 * abs(by - ay))
+        return bx >= ax ? "▸" : "◂";
+    return by >= ay ? "▾" : "▴";
+}
+
+/* which cells of the map are taken: node chips, their addresses and the
+   queue badges first, then the packets, newest first, so that a label never
+   covers a node or another label */
+static unsigned char *g_occ;
+static int g_occ_x, g_occ_y, g_occ_w, g_occ_h;
+
+static void occ_reset(int x, int y, int w, int h)
+{
+    static int cap;
+
+    if (w * h > cap) {
+        unsigned char *n = realloc(g_occ, (size_t)w * h);
+        if (!n)
+            return;
+        g_occ = n;
+        cap = w * h;
+    }
+    g_occ_x = x, g_occ_y = y, g_occ_w = w, g_occ_h = h;
+    if (g_occ)
+        memset(g_occ, 0, (size_t)w * h);
+}
+
+static int occ_cell(int x, int y)
+{
+    x -= g_occ_x, y -= g_occ_y;
+    return g_occ && x >= 0 && y >= 0 && x < g_occ_w && y < g_occ_h ? y * g_occ_w + x : -1;
+}
+
+static int occ_free(int x, int y, int w)
+{
+    int i, c;
+
+    for (i = 0; i < w; i++)
+        if ((c = occ_cell(x + i, y)) >= 0 && g_occ[c])
+            return 0;
+    return 1;
+}
+
+static void occ_mark(int x, int y, int w)
+{
+    int i, c;
+
+    for (i = 0; i < w; i++)
+        if ((c = occ_cell(x + i, y)) >= 0)
+            g_occ[c] = 1;
+}
+
+/* the chip of a node on the map: " ● name " centred on its position */
+static void node_chip(const nl_node *n, int ix, int iy, int iw, int ih, int *x0, int *cy, int *w)
+{
+    int cx, len = tui_text_width(n->name);
+
+    node_xy(n, ix, iy, iw, ih, &cx, cy);
+    *x0 = cx - len / 2 - 2;
+    *w = len + 4;
+}
+
 static void draw_map(int x, int y, int w, int h)
 {
-    int ix = x + 1, iy = y + 1, iw = w - 2, ih = h - 2, i;
+    int ix = x + 1, iy = y + 1, iw = w - 2, ih = h - 2, i, focused = U.focus == F_MAP;
     uint64_t s;
-    char title[96];
 
-    snprintf(title, sizeof(title), "%s", _("Network"));
-    tui_box(x, y, w, h, ST(U.focus == F_MAP ? C_INFO : C_BORDER), title);
+    tui_box(x, y, w, h, focused ? STB(C_INFO) : ST(C_BORDER), _("Network"));
+    tui_region(x, y, w, h, R_MAP);
     if (iw < 12 || ih < 4)
         return;
+    tui_clip_push(ix, iy, iw, ih);
     if (W.waiting) {
         char who[200];
         if (W.mon_listen >= 0) {
@@ -336,11 +509,24 @@ static void draw_map(int x, int y, int w, int h)
         int rows = tui_print_wrapped(0, 0, iw - 4, 0, ST(C_TEXT), W.notes[U.cur_note].text);
         if (rows > 3)
             rows = 3;
+        tui_hline(ix, iy + ih - rows - 1, iw, ST(C_FAINT), "┄");
         tui_put(ix + 1, iy + ih - rows, STB(C_TIME), "▸");
         tui_print_wrapped(ix + 3, iy + ih - rows, iw - 4, rows, ST(C_BRIGHT), W.notes[U.cur_note].text);
-        ih -= rows;
+        ih -= rows + 1;
     }
+    /* legend, top right, under anything drawn later */
+    if (iw >= 44 && ih >= 6)
+        tui_print_right(ix, iy, iw - 1, ST(C_FAINT), T_DATA "●" T_RESET " %s  " T_ACK "◆" T_RESET " %s  " T_WARN
+                        "▣" T_RESET " %s", _("host"), _("router"), _("switch"));
 
+    occ_reset(ix, iy, iw, ih);
+    for (i = 0; i < W.nnodes; i++) {
+        int x0, cy, cw;
+        node_chip(&W.nodes[i], ix, iy, iw, ih, &x0, &cy, &cw);
+        occ_mark(x0, cy, cw + (W.nodes[i].role[0] ? (int)strlen(W.nodes[i].role) + 2 : 0));
+        if (W.detail >= 2)
+            occ_mark(x0 + cw / 2 - 8, cy + 1, 16);
+    }
     for (i = 0; i < W.nlinks; i++) {
         const nl_link *l = &W.links[i];
         int ax, ay, bx, by, sel = l->n[0]->idx == U.sel || l->n[1]->idx == U.sel, d;
@@ -354,18 +540,19 @@ static void draw_map(int x, int y, int w, int h)
             if (nl_link_backlog(l, d) > 0) {
                 int qx = d ? bx + (ax - bx) / 5 : ax + (bx - ax) / 5;
                 int qy = d ? by + (ay - by) / 5 : ay + (by - ay) / 5;
-                tui_print(qx, qy, 6, TS(16, C_WARN_BG, TA_BOLD), "%d", nl_link_backlog(l, d));
+                occ_mark(qx - 1, qy, tui_print(qx, qy, 6, TS(16, C_WARN_BG, TA_BOLD), "%d", nl_link_backlog(l, d)) + 2);
             }
         if (W.detail >= 3 && W.nlinks <= 12)
             tui_print((ax + bx) / 2 - 5, (ay + by) / 2 + (ay == by ? 1 : 0), 22, ST(C_FAINT), "%s %s",
                       nl_rate_str(l->cfg.bw), nl_time_str(l->cfg.delay));
     }
 
-    for (s = W.cap_seq > 96 ? W.cap_seq - 96 : 1; s < W.cap_seq; s++) {
+    for (s = W.cap_seq - 1; s >= 1 && s + 96 >= W.cap_seq; s--) {
         const nl_cap *c = nl_cap_get(s);
         const nl_link *l;
-        int ax, ay, bx, by, px, py, lost, horiz;
+        int ax, ay, bx, by, px, py, lost, horiz, lw;
         double p;
+        char lab[32];
         tstyle st;
 
         if (!c || !cap_active(c) || c->link >= W.nlinks)
@@ -380,26 +567,49 @@ static void draw_map(int x, int y, int w, int h)
         if (lost && p > c->fate_pos)
             p = c->fate_pos;
         horiz = abs(bx - ax) >= 2 * abs(by - ay);
-        px = ax + (int)((bx - ax) * p + 0.5) - (int)strlen(c->proto) / 2;
-        py = ay + (int)((by - ay) * p + 0.5) + (horiz && c->dir ? 1 : 0);
+        st = TS(16, c->color > 0 ? c->color : C_DIM, TA_BOLD);
+        if (lost && (double)(W.now - c->t0) / (double)(c->t1 - c->t0 + 1) >= c->fate_pos) {
+            snprintf(lab, sizeof(lab), "✗%s", c->proto);
+            st = TS(231, C_ERR_BG, TA_BOLD);
+        } else {
+            snprintf(lab, sizeof(lab), "%s%s%s", c->fate == NL_FATE_CORRUPT ? "↯" : c->fate == NL_FATE_FIXED ? "✓" : "",
+                     c->proto, dir_arrow(ax, ay, bx, by));
+            if (c->fate == NL_FATE_CORRUPT)
+                st = TS(231, C_ERR_BG, TA_BOLD);
+        }
+        lw = tui_text_width(lab);
+        px = ax + (int)((bx - ax) * p + 0.5) - lw / 2;
+        py = ay + (int)((by - ay) * p + 0.5) - (horiz && c->dir ? 1 : 0);     /* the way back runs above the line */
         if (!horiz && c->dir)
             px += 3;
-        st = TS(16, c->color > 0 ? c->color : C_DIM, TA_BOLD);
-        if (lost && (double)(W.now - c->t0) / (double)(c->t1 - c->t0 + 1) >= c->fate_pos)
-            tui_print(px, py, 8, TS(231, C_ERR_BG, TA_BOLD), "✗%s", c->proto);
-        else
-            tui_print(px, py, 8, c->fate == NL_FATE_CORRUPT ? TS(231, C_ERR_BG, TA_BOLD) : st, "%s%s",
-                      c->fate == NL_FATE_CORRUPT ? "↯" : c->fate == NL_FATE_FIXED ? "✓" : "", c->proto);
+        if (horiz) {                    /* between the two chips, not over them */
+            int x0a, x0b, cwa, cwb, cy, lo, hi;
+            node_chip(l->n[0], ix, iy, iw, ih, &x0a, &cy, &cwa);
+            node_chip(l->n[1], ix, iy, iw, ih, &x0b, &cy, &cwb);
+            if (x0a > x0b) {
+                int t = x0a; x0a = x0b; x0b = t;
+                t = cwa; cwa = cwb; cwb = t;
+            }
+            lo = x0a + cwa;
+            hi = x0b - lw;
+            if (lo <= hi)
+                px = px < lo ? lo : px > hi ? hi : px;
+        }
+        if (!occ_free(px, py, lw))
+            continue;                   /* a newer packet is there already */
+        occ_mark(px - 1, py, lw + 2);  /* and a column of air on each side */
+        tui_print(px, py, lw, st, "%s", lab);
     }
 
     for (i = 0; i < W.nnodes; i++) {
         const nl_node *n = &W.nodes[i];
-        int cx, cy, len = (int)strlen(n->name), sel = i == U.sel;
+        int cx, cy, len = tui_text_width(n->name), sel = i == U.sel;
         short col = node_color(n);
         tstyle st = sel ? TS(16, col, TA_BOLD) : TS(col, C_PANEL, n->local || W.mode == NL_MODE_MONITOR ? TA_BOLD : 0);
 
         node_xy(n, ix, iy, iw, ih, &cx, &cy);
         tui_print(cx - len / 2 - 2, cy, len + 4, st, " %s %s ", node_glyph(n), n->name);
+        tui_region(cx - len / 2 - 2, cy, len + 4, 1, R_NODE_AT + i);
         if (n->role[0])
             tui_print(cx + len - len / 2 + 2, cy, 12, TS(231, 60, TA_BOLD), " %s ", n->role);
         if (W.detail >= 2 && n->kind != NL_SWITCH && nl_node_ip(n)) {
@@ -412,6 +622,7 @@ static void draw_map(int x, int y, int w, int h)
         if (!n->local && W.mode == NL_MODE_NODE)
             tui_print(cx - 4, cy - 1, 12, ST(C_FAINT), "%s", _("(remote)"));
     }
+    tui_clip_pop();
 }
 
 /* ------------------------------------------------------------------ */
@@ -439,8 +650,7 @@ static int tab_node(const nl_node *n, int x, int y, int w, int h)
 
     tui_print(x, y + row++, w, ST(C_TEXT), "%s%s " T_BOLD "%s" T_RESET "  " T_DIM "%s%s%s",
               n->kind == NL_ROUTER ? T_ACK : n->kind == NL_SWITCH ? T_WARN : T_DATA, node_glyph(n), n->name,
-              n->kind == NL_ROUTER ? _("router") : n->kind == NL_SWITCH ? _("switch") : _("host"),
-              n->up ? "" : _(" — DOWN"), !n->local && W.mode != NL_MODE_RUN ? _(" — runs elsewhere") : "");
+              kind_name(n), n->up ? "" : _(" — DOWN"), !n->local && W.mode != NL_MODE_RUN ? _(" — runs elsewhere") : "");
     row++;
     for (i = 0; i < n->nif && row < h; i++) {
         const nl_iface *f = &n->ifc[i];
@@ -500,22 +710,62 @@ static int tab_routes(const nl_node *n, int x, int y, int w, int h)
             tui_print(x, y + row++, w, ST(C_DIM), "%s", _("(empty: nothing learned yet)"));
         return row;
     }
-    tui_print(x, y + row++, w, STB(C_DIM), "%-18s %-15s %-5s %3s %s", _("destination"), _("next hop"), _("dev"),
-              _("m"), _("source"));
-    for (i = 0; i < n->nrt && row < h; i++) {
-        const nl_route *r = &n->rt[i];
-        char dst[32];
-        int usable = nl_if_usable(n, r->ifx), fresh = W.now - r->since < NL_SEC(3) && r->proto > NL_RT_STATIC;
+    {
+        /* columns as wide as their content; dev, metric and source are
+         * dropped, in that order from the right, when the panel is narrow */
+        int dw = tui_text_width(_("destination")), gw = tui_text_width(_("next hop")), devw = tui_text_width(_("dev")),
+            show_dev, show_m, show_src;
+        char dst[48], via[48];
 
-        if (r->plen == 0)
-            snprintf(dst, sizeof(dst), "default");
-        else
-            snprintf(dst, sizeof(dst), "%s/%d", nl_ip_str(r->dst), r->plen);
-        tui_print(x, y + row++, w, ST(usable ? C_TEXT : C_FAINT), "%s%-18s" T_RESET " %-15s %-5s %3d %s%s",
-                  fresh ? T_OK : "", dst, r->via6 ? nl_ip6_str(&r->gw6) : r->gw ? nl_ip_str(r->gw) : _("direct"),
-                  n->ifc[r->ifx].name, r->metric,
-                  r->proto == NL_RT_CONNECTED ? T_DIM : r->proto == NL_RT_STATIC ? T_INFO : T_ACK,
-                  nl_route_proto_name(r->proto));
+        for (i = 0; i < n->nrt; i++) {
+            const nl_route *r = &n->rt[i];
+            int l;
+            if (r->plen == 0)
+                snprintf(dst, sizeof(dst), "default");
+            else
+                snprintf(dst, sizeof(dst), "%s/%d", nl_ip_str(r->dst), r->plen);
+            l = (int)strlen(dst);
+            dw = l > dw ? l : dw;
+            l = tui_text_width(r->via6 ? nl_ip6_str(&r->gw6) : r->gw ? nl_ip_str(r->gw) : _("direct"));
+            gw = l > gw ? l : gw;
+            l = (int)strlen(n->ifc[r->ifx].name);
+            devw = l > devw ? l : devw;
+        }
+        if (gw > 26)
+            gw = 26;                    /* an IPv6 next hop (RFC 8950) is cut rather than push the rest out */
+        show_src = dw + 1 + gw + 1 + devw + 1 + 3 + 1 + 9 <= w;
+        show_m = dw + 1 + gw + 1 + devw + 1 + 3 <= w;
+        show_dev = dw + 1 + gw + 1 + devw <= w;
+        tui_print(x, y + row, w, STB(C_DIM), "%-*s %-*s", dw, _("destination"), gw, _("next hop"));
+        if (show_dev)
+            tui_print(x + dw + gw + 2, y + row, devw, STB(C_DIM), "%s", _("dev"));
+        if (show_m)
+            tui_print(x + dw + gw + devw + 3, y + row, 3, STB(C_DIM), "%3s", _("m"));
+        if (show_src)
+            tui_print(x + dw + gw + devw + 7, y + row, w - (dw + gw + devw + 7), STB(C_DIM), "%s", _("source"));
+        row++;
+        for (i = 0; i < n->nrt && row < h; i++) {
+            const nl_route *r = &n->rt[i];
+            int usable = nl_if_usable(n, r->ifx), fresh = W.now - r->since < NL_SEC(3) && r->proto > NL_RT_STATIC;
+            tstyle st = ST(usable ? C_TEXT : C_FAINT);
+
+            if (r->plen == 0)
+                snprintf(dst, sizeof(dst), "default");
+            else
+                snprintf(dst, sizeof(dst), "%s/%d", nl_ip_str(r->dst), r->plen);
+            snprintf(via, sizeof(via), "%s", r->via6 ? nl_ip6_str(&r->gw6) : r->gw ? nl_ip_str(r->gw) : _("direct"));
+            tui_print(x, y + row, dw, fresh && usable ? STB(C_OK) : st, "%s", dst);
+            tui_print(x + dw + 1, y + row, gw, r->gw || r->via6 ? st : ST(usable ? C_DIM : C_FAINT), "%s", via);
+            if (show_dev)
+                tui_print(x + dw + gw + 2, y + row, devw, st, "%s", n->ifc[r->ifx].name);
+            if (show_m)
+                tui_print(x + dw + gw + devw + 3, y + row, 3, st, "%3d", r->metric);
+            if (show_src)
+                tui_print(x + dw + gw + devw + 7, y + row, w - (dw + gw + devw + 7),
+                          ST(!usable ? C_FAINT : r->proto == NL_RT_CONNECTED ? C_DIM : r->proto == NL_RT_STATIC ? C_INFO : C_ACK),
+                          "%s", nl_route_proto_name(r->proto));
+            row++;
+        }
     }
     if (n->nrt6 && row + 1 < h) {
         row++;
@@ -579,6 +829,8 @@ static int tab_arp(const nl_node *n, int x, int y, int w, int h)
                 continue;
             if (state == NL_NBR_REACHABLE && W.now - e->confirmed > NL_SEC(30))
                 state = NL_NBR_STALE;
+            if (state < 0 || state > NL_NBR_PROBE)
+                state = NL_NBR_STALE;
             shown++;
             tui_print(x, y + row++, w, ST(C_TEXT), "%-26s %-18s %s%s%s", nl_ip6_str(&e->ip),
                       state == NL_NBR_INCOMPLETE ? "?" : nl_mac_str(e->mac),
@@ -606,8 +858,10 @@ static int tab_links(const nl_node *n, int x, int y, int w, int h)
             continue;
         q = &l->d[f->end];
         c = &l->cfg;
-        tui_print(x, y + row++, w, ST(C_TEXT), T_BOLD "%s" T_RESET " → %s  %s%s", f->name, l->n[!f->end]->name,
-                  l->up ? "" : T_ERR, l->up ? "" : _("DOWN"));
+        if (row)
+            row++;
+        tui_print(x, y + row++, w, ST(C_TEXT), T_BOLD "%s" T_RESET " → %s  %s%s%s", f->name, l->n[!f->end]->name,
+                  l->up ? "" : T_CHIP_ERR " ", l->up ? "" : _("DOWN"), l->up ? "" : " ");
         tui_print(x, y + row++, w, ST(C_DIM), "  %s · %s %s · %s %.3g%% · MTU %d", nl_rate_str(c->bw), _("delay"),
                   nl_time_str(c->delay), _("loss"), c->loss * 100, c->mtu);
         if (c->ber > 0 || c->corrupt > 0 || strcmp(c->codec, "fcs"))
@@ -615,11 +869,10 @@ static int tab_links(const nl_node *n, int x, int y, int w, int h)
                       c->corrupt * 100, _("code"), c->codec);
         tui_print(x, y + row, 10, ST(C_DIM), "  %s", _("queue"));
         {
-            int backlog = nl_link_backlog(l, f->end), cap = q->qalloc ? q->qalloc : 1;
+            int backlog = nl_link_backlog(l, f->end), cap = q->qalloc ? q->qalloc : 1, bw = w - 24 > 6 ? w - 24 : 6;
 
-            tui_bar(x + 9, y + row, w - 24 > 6 ? w - 24 : 6, (double)backlog / cap,
-                    backlog * 10 > cap * 8 ? C_ERR : C_WARN);
-            tui_print(x + w - 14, y + row++, 14, ST(C_TEXT), "%d/%d %s", backlog, q->qalloc, c->qdisc);
+            tui_bar(x + 9, y + row, bw, (double)backlog / cap, backlog * 10 > cap * 8 ? C_ERR : C_WARN);
+            tui_print(x + 10 + bw, y + row++, w - 10 - bw, ST(C_TEXT), "%d/%d %s", backlog, q->qalloc, c->qdisc);
         }
         if (W.detail >= 2 && row < h)
             tui_print(x, y + row++, w, ST(C_DIM), "  tx %llu · %s %llu · %s %llu · %s %llu",
@@ -638,9 +891,13 @@ static void draw_node(int x, int y, int w, int h)
 {
     nl_node *n = nl_node_at(U.sel);
     const char *names[4 + NL_MAX_MODS];
-    int ix = x + 2, iy = y + 1, iw = w - 4, ih = h - 2, nt, i, tx;
+    int ix = x + 2, iy = y + 1, iw = w - 4, ih = h - 2, nt, i, tx, focused = U.focus == F_NODE;
+    char title[64];
 
-    tui_box(x, y, w, h, ST(U.focus == F_NODE ? C_INFO : C_BORDER), n ? n->name : _("Node"));
+    if (n)
+        snprintf(title, sizeof(title), "%s %s", node_glyph(n), n->name);
+    tui_box(x, y, w, h, focused ? STB(C_INFO) : ST(C_BORDER), n ? title : _("Node"));
+    tui_region(x, y, w, h, R_NODEP);
     if (!n || iw < 16 || ih < 3)
         return;
     nt = node_tabs(n, names, 4 + NL_MAX_MODS);
@@ -648,21 +905,38 @@ static void draw_node(int x, int y, int w, int h)
         U.node_tab = 0;
     tx = ix;
     for (i = 0; i < nt && tx < ix + iw - 3; i++) {
-        tx += tui_print(tx, iy, ix + iw - tx, i == U.node_tab ? TS(16, C_INFO, TA_BOLD) : TS(C_DIM, C_PANEL, 0),
-                        " %s ", names[i]);
-        tx++;
+        int on = i == U.node_tab, tw;
+        tw = tui_print(tx, iy, ix + iw - tx, on ? TS(16, focused ? C_INFO : C_DIM, TA_BOLD) : TS(C_DIM, C_PANEL, 0),
+                       " %s ", names[i]);
+        tui_region(tx, iy, tw, 1, R_NTAB + i);
+        tx += tw + 1;
     }
+    if (i < nt)
+        tui_put(ix + iw - 1, iy, ST(C_DIM), "…");
     iy += 2;
     ih -= 2;
-    if (U.node_tab == 0)
-        tab_node(n, ix, iy, iw, ih);
-    else if (U.node_tab == 1)
-        tab_routes(n, ix, iy, iw, ih);
-    else if (U.node_tab == 2 && n->kind != NL_SWITCH)
-        tab_arp(n, ix, iy, iw, ih);
-    else if (U.node_tab == (n->kind == NL_SWITCH ? 2 : 3))
-        tab_links(n, ix, iy, iw, ih);
-    else {
+    tui_clip_push(ix, iy, iw, ih);
+    if (U.node_tab <= (n->kind == NL_SWITCH ? 2 : 3)) {
+        /* the built-in tabs scroll: draw them whole, shifted, inside the clip */
+        int total;
+        if (U.node_scroll < 0)
+            U.node_scroll = 0;
+        if (U.node_tab == 0)
+            total = tab_node(n, ix, iy - U.node_scroll, iw, 1000);
+        else if (U.node_tab == 1)
+            total = tab_routes(n, ix, iy - U.node_scroll, iw, 1000);
+        else if (U.node_tab == 2 && n->kind != NL_SWITCH)
+            total = tab_arp(n, ix, iy - U.node_scroll, iw, 1000);
+        else
+            total = tab_links(n, ix, iy - U.node_scroll, iw, 1000);
+        if (U.node_scroll > total - ih) {
+            U.node_scroll = total - ih > 0 ? total - ih : 0;
+        }
+        tui_clip_pop();
+        tui_scrollbar(x + w - 1, iy, ih, total, U.node_scroll, ih);
+        return;
+    }
+    {
         int k = n->kind == NL_SWITCH ? 3 : 4;
         for (i = 0; i < n->nmod; i++)
             if (n->mod[i].m->panel && k++ == U.node_tab) {
@@ -675,6 +949,7 @@ static void draw_node(int x, int y, int w, int h)
                 break;
             }
     }
+    tui_clip_pop();
 }
 
 /* ------------------------------------------------------------------ */
@@ -686,30 +961,51 @@ static int log_visible(const nl_logrec *r)
     return r->level <= W.detail && (!U.log_only_node || r->node == U.sel || r->node < 0);
 }
 
-static void draw_log(int x, int y, int w, int h)
+static int log_count(void)
 {
-    uint64_t s = W.log_seq - 1;
-    int row = y + h - 1, skip = U.log_off;
+    nl_logit it;
+    const nl_logrec *r;
+    int n = 0;
 
-    for (; s >= 1 && row >= y; s--) {
-        const nl_logrec *r = nl_log_get(s);
+    nl_log_iter(&it, W.detail);
+    while ((r = nl_log_prev(&it)) != NULL)
+        if (log_visible(r))
+            n++;
+    return n;
+}
+
+static int draw_log(int x, int y, int w, int h)
+{
+    nl_logit it;
+    const nl_logrec *r;
+    int row = y + h - 1, total = log_count(), skip;
+
+    if (U.log_off > total - h)
+        U.log_off = total - h > 0 ? total - h : 0;
+    skip = U.log_off;
+    if (total == 0)
+        tui_print(x, y, w, ST(C_DIM), "%s", _("(nothing logged yet at this detail level)"));
+    nl_log_iter(&it, W.detail);
+    while (row >= y && (r = nl_log_prev(&it)) != NULL) {
         const nl_node *n;
 
-        if (!r)
-            break;
         if (!log_visible(r))
             continue;
         if (skip-- > 0)
             continue;
         n = nl_node_at(r->node);
         tui_print(x, row, 12, ST(C_FAINT), "%11.3f", r->t / 1000.0);
-        tui_print(x + 12, row, 8, STB(n ? node_color(n) : C_DIM), "%-7s", n ? n->name : "·");
-        tui_print(x + 20, row, 3, ST(nl_layer_color(r->layer)), "L%d", r->layer);
+        tui_print(x + 12, row, 8, STB(n ? node_color(n) : C_DIM), "%-7s", n ? n->name : "");
+        if (r->layer == NL_L_SIM)
+            tui_print(x + 20, row, 3, ST(C_FAINT), "··");
+        else
+            tui_print(x + 20, row, 3, STB(nl_layer_color(r->layer)), "L%d", r->layer);
         tui_print(x + 23, row, w - 23, ST(C_TEXT), "%s", r->text);
         row--;
     }
     if (U.log_off)
-        tui_print(x + w - 22, y, 22, TS(16, C_WARN, TA_BOLD), " ↑ %d %s ", U.log_off, _("(End: newest)"));
+        tui_print_right(x, y, w - 1, TS(16, C_WARN, TA_BOLD), " ↑ %d · %s ", U.log_off, _("End: newest"));
+    return total;
 }
 
 static const char *fate_mark(int fate)
@@ -725,28 +1021,36 @@ static const char *fate_mark(int fate)
     }
 }
 
+/* Fields of the dissection, and the bytes of the frame with the selected
+ * field highlighted, side by side when there is room */
 static void draw_packet_detail(const nl_cap *c, int x, int y, int w, int h)
 {
     nl_dissect *d = malloc(sizeof(*d));
-    int row = 0, i, fw = w > 90 ? w - 54 : w, hx = x + fw + 2, start;
+    int row = 0, i, start, hexw, fw, hx, ascii;
     const char *last = "";
 
     if (!d)
         return;
+    /* hex dump: offset (4) + 2 + 16 bytes in pairs (39) + 2 + ASCII (16);
+     * the fields keep at least 34 columns, the ASCII column goes first */
+    ascii = w - 63 - 2 >= 34;
+    hexw = ascii ? 63 : w - 45 - 2 >= 34 ? 45 : 0;
+    fw = hexw ? w - hexw - 2 : w;
+    hx = x + fw + 2;
     nl_dissect_frame(c->pkt.data, c->pkt.len, d);
     if (U.field_sel >= d->nf)
         U.field_sel = d->nf - 1;
     if (U.field_sel < 0)
         U.field_sel = 0;
     start = U.field_sel > h - 3 ? U.field_sel - (h - 3) : 0;
+    tui_clip_push(x, y, fw, h);
     for (i = start; i < d->nf && row < h; i++) {
         const nl_field *f = &d->f[i];
         int sel = i == U.field_sel;
 
         if (strcmp(f->layer, last) != 0) {
             last = f->layer;
-            if (row < h)
-                tui_print(x, y + row++, fw, STB(C_INFO), "▾ %s", f->layer);
+            tui_print(x, y + row++, fw, STB(C_INFO), "▾ %s", f->layer);
             if (row >= h)
                 break;
         }
@@ -755,19 +1059,27 @@ static void draw_packet_detail(const nl_cap *c, int x, int y, int w, int h)
         tui_print(x + 2, y + row++, fw - 2, TS(C_TEXT, sel ? C_SELECT : C_DEFAULT, 0), T_DIM "%-18s" T_RESET " %s",
                   f->name, f->value);
     }
-    if (w > 90) {                       /* hex dump with the selected field highlighted */
+    tui_clip_pop();
+    if (hexw) {
         const nl_field *sf = d->nf ? &d->f[U.field_sel] : NULL;
-        int off;
+        int off, first = 0, lines = (c->pkt.len + 15) / 16;
 
-        for (off = 0, row = 0; off < c->pkt.len && row < h; off += 16, row++) {
+        /* keep the selected field's first line in view */
+        if (sf && sf->len > 0 && sf->off / 16 >= h)
+            first = sf->off / 16 - h / 2;
+        if (first > lines - h)
+            first = lines - h > 0 ? lines - h : 0;
+        tui_vline(hx - 2, y, h, ST(C_FAINT), "┊");
+        for (off = first * 16, row = 0; off < c->pkt.len && row < h; off += 16, row++) {
             int k;
             tui_print(hx, y + row, 5, ST(C_FAINT), "%04x", off);
             for (k = 0; k < 16 && off + k < c->pkt.len; k++) {
                 int hit = sf && sf->len > 0 && off + k >= sf->off && off + k < sf->off + sf->len;
                 uint8_t b = c->pkt.data[off + k];
                 tui_print(hx + 6 + k * 2 + k / 2, y + row, 2, hit ? TS(16, C_INFO, TA_BOLD) : ST(C_TEXT), "%02x", b);
-                tui_print(hx + 6 + 41 + k, y + row, 1, hit ? TS(16, C_INFO, 0) : ST(C_DIM), "%c",
-                          b >= 32 && b < 127 ? b : '.');
+                if (ascii)
+                    tui_print(hx + 6 + 41 + k, y + row, 1, hit ? TS(16, C_INFO, 0) : ST(C_DIM), "%c",
+                              b >= 32 && b < 127 ? b : '.');
             }
         }
     }
@@ -777,8 +1089,10 @@ static void draw_packet_detail(const nl_cap *c, int x, int y, int w, int h)
 static void draw_packets(int x, int y, int w, int h)
 {
     uint64_t newest = W.cap_seq - 1, sel = U.pkt_sel && nl_cap_get(U.pkt_sel) ? U.pkt_sel : newest, s, top;
-    int lw = U.pkt_detail && w > 70 ? w * 2 / 5 : w, row, rows = h - 1;
+    int lw = U.pkt_detail && w > 70 ? w * 2 / 5 : w, row, rows = h - 1, i;
 
+    for (i = 0; i < MAX_PKT_ROWS; i++)
+        U.pkt_row[i] = 0;
     if (newest < 1) {
         tui_print(x, y, w, ST(C_DIM), "%s", _("(no frame transmitted yet)"));
         return;
@@ -789,23 +1103,53 @@ static void draw_packets(int x, int y, int w, int h)
             draw_packet_detail(c, x, y, w, h);
         return;
     }
-    tui_print(x, y, lw, STB(C_DIM), "%6s %11s  %-13s %-6s %s", "#", "ms", _("link"), "", _("summary"));
-    top = sel + (uint64_t)(rows / 2) > newest ? newest : sel + (uint64_t)(rows / 2);
-    for (s = top, row = 0; s >= 1 && row < rows; s--, row++) {
-        const nl_cap *c = nl_cap_get(s);
-        tstyle base;
+    /* columns sized to what they hold: the newest number, the longest
+       node name; the time loses its decimals when the list is narrow */
+    {
+        int nw = 3, tw = lw >= 60 ? 11 : 8, dec = lw >= 60 ? 3 : 1, namew = 2, px, sx;
+        uint64_t v;
 
-        if (!c)
-            break;
-        base = TS(C_TEXT, s == sel ? C_SELECT : C_DEFAULT, 0);
-        if (s == sel)
-            tui_fill(x, y + 1 + row, lw, 1, TS(C_DEFAULT, C_SELECT, 0));
-        tui_print(x, y + 1 + row, lw, base, T_DIM "%6llu %11.3f" T_RESET "  %-6s→ %-5s ", (unsigned long long)c->seq,
-                  c->t0 / 1000.0, W.nodes[c->from].name, W.nodes[c->to].name);
-        tui_print(x + 34, y + 1 + row, 7, TS(16, c->color > 0 ? c->color : C_DIM, TA_BOLD), " %-5s", c->proto);
-        tui_print(x + 42, y + 1 + row, lw - 42, base, "%s %s" T_RESET "  " T_DIM "%s", c->summary, fate_mark(c->fate),
-                  U.pkt_detail ? "" : c->addr);
+        for (v = newest; v >= 1000; v /= 10)
+            nw++;
+        for (i = 0; i < W.nnodes; i++) {
+            int l = tui_text_width(W.nodes[i].name);
+            if (l > namew)
+                namew = l;
+        }
+        if (namew > 8)
+            namew = 8;
+        px = 1 + nw + 1 + tw + 2 + namew + 3 + namew + 1;       /* the protocol chip */
+        sx = px + 8;                                             /* the summary */
+        tui_print(x + 1, y, lw - 1, STB(C_DIM), "%*s %*s", nw, "#", tw, "ms");
+        tui_print(x + 1 + nw + 1 + tw + 2, y, lw - (nw + tw + 4), STB(C_DIM), "%s", _("link"));
+        if (sx + 8 < lw)
+            tui_print(x + sx, y, lw - sx, STB(C_DIM), "%s", _("summary"));
+        top = sel + (uint64_t)(rows / 2) > newest ? newest : sel + (uint64_t)(rows / 2);
+        tui_clip_push(x, y, lw, h);
+        for (s = top, row = 0; s >= 1 && row < rows; s--, row++) {
+            const nl_cap *c = nl_cap_get(s);
+            tstyle base;
+
+            if (!c)
+                break;
+            base = TS(C_TEXT, s == sel ? C_SELECT : C_DEFAULT, 0);
+            if (s == sel) {
+                tui_fill(x, y + 1 + row, lw, 1, TS(C_DEFAULT, C_SELECT, 0));
+                tui_accent(x, y + 1 + row, C_INFO, C_SELECT);
+            }
+            if (row < MAX_PKT_ROWS) {
+                U.pkt_row[row] = s;
+                tui_region(x, y + 1 + row, lw, 1, R_PKT_ROW + row);
+            }
+            tui_print(x + 1, y + 1 + row, lw - 1, base, T_DIM "%*llu %*.*f" T_RESET "  %-*.*s → %-*.*s ", nw,
+                      (unsigned long long)c->seq, tw, dec, c->t0 / 1000.0, namew, namew, W.nodes[c->from].name,
+                      namew, namew, W.nodes[c->to].name);
+            tui_print(x + px, y + 1 + row, 7, TS(16, c->color > 0 ? c->color : C_DIM, TA_BOLD), " %-5s ", c->proto);
+            tui_print(x + sx, y + 1 + row, lw - sx, base, "%s %s" T_RESET "  " T_DIM "%s", c->summary,
+                      fate_mark(c->fate), U.pkt_detail ? "" : c->addr);
+        }
     }
+    tui_clip_pop();
     if (U.pkt_detail) {
         const nl_cap *c = nl_cap_get(sel);
         tui_vline(x + lw, y, h, ST(C_FAINT), "│");
@@ -848,7 +1192,8 @@ static void draw_sequence(int x, int y, int w, int h)
     for (i = 0; i < W.nnodes; i++)
         if (used[i]) {
             int cx = x + 12 + cols[i] * colw + colw / 2;
-            tui_print_center(cx - colw / 2, y, colw, STB(node_color(&W.nodes[i])), "%s", W.nodes[i].name);
+            tui_print_center(cx - colw / 2, y, colw, STB(node_color(&W.nodes[i])), "%s %s", node_glyph(&W.nodes[i]),
+                             W.nodes[i].name);
             tui_vline(cx, y + 1, h - 1, ST(C_FAINT), "│");
         }
     for (s = first, row = 0; s <= newest && row < rows; s++, row++) {
@@ -864,7 +1209,10 @@ static void draw_sequence(int x, int y, int w, int h)
         hi = ax < bx ? bx : ax;
         lost = c->fate == NL_FATE_LOST || c->fate == NL_FATE_FCS || c->fate == NL_FATE_QDROP || c->fate == NL_FATE_DOWN;
         st = ST(lost ? C_ERR : c->color > 0 ? c->color : C_DIM);
-        tui_print(x, ry, 11, ST(s == U.pkt_sel ? C_BRIGHT : C_FAINT), "%10.3f", c->t0 / 1000.0);
+        if (s == U.pkt_sel)
+            tui_fill(x, ry, w, 1, TS(C_DEFAULT, C_SELECT, 0));
+        tui_print(x, ry, 11, TS(s == U.pkt_sel ? C_BRIGHT : C_FAINT, s == U.pkt_sel ? C_SELECT : C_DEFAULT, 0),
+                  "%10.3f", c->t0 / 1000.0);
         tui_hline(lo + 1, ry, hi - lo - 1, st, "─");
         if (hi - lo > 8)
             tui_print(lo + 2, ry, hi - lo - 4, TS(st.fg, C_DEFAULT, TA_BOLD), " %s %s ", c->proto,
@@ -889,6 +1237,8 @@ static void draw_graphs(int x, int y, int w, int h)
     per = h / n->nser < 5 ? 5 : h / n->nser;
     for (i = 0; i < n->nser && (shown + 1) * per <= h; i++, shown++)
         nl_ui_graph(x, y + shown * per, w, per - 1, n->ser[i], colors[i % 8], n->ser[i]->name);
+    if (shown < n->nser)
+        tui_print_right(x, y + h - 1, w, ST(C_DIM), "+%d %s", n->nser - shown, _("more: zoom with z"));
 }
 
 /* Inline Markdown to tui markup: **bold**, `code`, [text](url) */
@@ -898,6 +1248,8 @@ static void md_inline(const char *in, char *out, size_t n)
     int bold = 0, code = 0;
 
     while (*in && k + 4 < n) {
+        const char *e, *p;
+
         if (in[0] == '*' && in[1] == '*' && !code) {
             bold = !bold;
             out[k++] = '\001';
@@ -907,13 +1259,17 @@ static void md_inline(const char *in, char *out, size_t n)
             code = !code;
             out[k++] = '\001';
             out[k++] = code ? 'a' : '0';
+            if (!code && bold) {            /* back to bold after the code span */
+                out[k++] = '\001';
+                out[k++] = 'b';
+            }
             in++;
-        } else if (in[0] == '[' && !code && strchr(in, ']') && strchr(in, ']')[1] == '(' && strchr(in, ')')) {
-            const char *e = strchr(in, ']');
+        } else if (in[0] == '[' && !code && (e = strchr(in, ']')) != NULL && e[1] == '(' &&
+                   (p = strchr(e, ')')) != NULL) {
             in++;
             while (in < e && k + 4 < n)
                 out[k++] = *in++;
-            in = strchr(e, ')') + 1;
+            in = p + 1;
         } else {
             out[k++] = *in++;
         }
@@ -925,13 +1281,17 @@ static void md_inline(const char *in, char *out, size_t n)
  * `code`, fenced or indented code blocks. A line `<!-- detail: N -->`
  * hides what follows below detail level N (until the next such line);
  * `>N ` at the start of a line does the same for that line only. Other
- * HTML comments are skipped. Draws from row *scroll and clamps it. */
-void nl_md_draw(int x, int y, int w, int h, const char *text, int *scroll, int detail)
+ * HTML comments are skipped. Draws from row *scroll and clamps it;
+ * returns the rows of the whole text. */
+int nl_md_draw(int x, int y, int w, int h, const char *text, int *scroll, int detail)
 {
-    const char *p = text;
-    int row = -*scroll, total = 0, block_detail = 1, fence = 0;
+    const char *p = text ? text : "";
+    int row, total = 0, block_detail = 1, fence = 0;
     char raw[4096], line[4400];
 
+    if (*scroll < 0)
+        *scroll = 0;
+    row = -*scroll;
     while (*p) {
         const char *e = strchr(p, '\n');
         size_t len = e ? (size_t)(e - p) : strlen(p);
@@ -939,7 +1299,7 @@ void nl_md_draw(int x, int y, int w, int h, const char *text, int *scroll, int d
         const char *s = raw;
         int indent = 0, rows, min_detail = block_detail, code = fence;
 
-        snprintf(raw, sizeof(raw), "%.*s", (int)len, p);
+        snprintf(raw, sizeof(raw), "%.*s", (int)(len < sizeof(raw) ? len : sizeof(raw) - 1), p);
         p += len + (e ? 1 : 0);
         /* a paragraph may span several source lines: join them */
         while (!fence && raw[0] && raw[0] != '#' && raw[0] != '<' && raw[0] != '>' && raw[0] != ' ' &&
@@ -989,6 +1349,10 @@ void nl_md_draw(int x, int y, int w, int h, const char *text, int *scroll, int d
                 row++;
                 total++;
             }
+            if (lvl == 2 && row >= 0 && row < h) {
+                tui_put(x, y + row, STB(C_INFO), "▌");
+                indent = 2;
+            }
         } else if ((s[0] == '-' || s[0] == '*') && s[1] == ' ') {
             if (row >= 0 && row < h)
                 tui_put(x + 1, y + row, ST(C_INFO), "•");
@@ -1005,23 +1369,26 @@ void nl_md_draw(int x, int y, int w, int h, const char *text, int *scroll, int d
         else
             md_inline(s, line, sizeof(line));
         rows = *line ? tui_print_wrapped(0, 0, w - indent, 0, st, line) : 1;
-        if (row >= 0 && row < h && *line)   /* a paragraph cut by the top edge is not drawn */
+        if (*line && row + rows > 0 && row < h) {
+            /* a paragraph cut by the top edge shows its visible part */
+            tui_clip_push(x, y, w, h);
             tui_print_wrapped(x + indent, y + row, w - indent, h - row, st, line);
+            tui_clip_pop();
+        }
         row += rows;
         total += rows;
     }
     if (*scroll > total - h)
         *scroll = total - h > 0 ? total - h : 0;
-    if (total > h)
-        tui_print(x + w - 12, y + h - 1, 12, TS(16, C_DIM, 0), " %d/%d ↕ ", *scroll + h, total);
+    return total;
 }
 
-static void draw_guide(int x, int y, int w, int h)
+static int draw_guide(int x, int y, int w, int h)
 {
     static char text[9000];
     nl_node *n = nl_node_at(U.sel);
     size_t len;
-    int i;
+    int i, total;
 
     len = (size_t)snprintf(text, sizeof(text), "# %s\n%s\n", W.m.title, W.m.about);
     if (W.nnotes) {
@@ -1035,77 +1402,243 @@ static void draw_guide(int x, int y, int w, int h)
         len += (size_t)snprintf(text + len, sizeof(text) - len, "## %s — %s\n%s\n>2     %s\n", m->name, _(m->title),
                                 m->theory ? _(m->theory) : "", m->usage ? _(m->usage) : "");
     }
-    snprintf(text + len, sizeof(text) - len, "## %s\n%s\n", _("Try it"),
-             _("Press : and type a command, for example:  h1 ping h2   ·   link r1 r2 down   ·   "
-               "link h1 r1 loss=0.3   ·   node r2 down   ·   help"));
-    nl_md_draw(x, y, w, h, text, &U.guide_scroll, W.detail);
+    if (len < sizeof(text))
+        snprintf(text + len, sizeof(text) - len, "## %s\n%s\n", _("Try it"),
+                 _("Press : and type a command, for example:  h1 ping h2   ·   link r1 r2 down   ·   "
+                   "link h1 r1 loss=0.3   ·   node r2 down   ·   help"));
+    total = nl_md_draw(x, y, w, h, text, &U.guide_scroll, W.detail);
+    return total;
 }
 
 static void draw_bottom(int x, int y, int w, int h)
 {
     static const char *const names[B_COUNT] = { N_("Log"), N_("Packets"), N_("Sequence"), N_("Graphs"), N_("Guide") };
-    int ix = x + 2, iy = y + 1, iw = w - 4, ih = h - 2, i, tx = x + 2;
+    static const char keys[B_COUNT] = { 'l', 'p', 's', 'g', 'u' };
+    int ix = x + 2, iy = y + 1, iw = w - 4, ih = h - 2, i, tx = x + 2, focused = U.focus == F_BOTTOM, total;
 
-    tui_box(x, y, w, h, ST(U.focus == F_BOTTOM ? C_INFO : C_BORDER), NULL);
-    for (i = 0; i < B_COUNT; i++)
-        tx += tui_print(tx, y, w - (tx - x) - 2, i == U.btab ? TS(16, C_INFO, TA_BOLD) : ST(C_DIM), " %s ",
-                        _(names[i])) + 1;
+    tui_box(x, y, w, h, focused ? STB(C_INFO) : ST(C_BORDER), NULL);
+    tui_region(x, y, w, h, R_BOTTOM);
+    for (i = 0; i < B_COUNT && tx < x + w - 4; i++) {
+        int on = i == U.btab, tw;
+        char label[64];
+
+        if (U.btab != i && w >= 90)
+            snprintf(label, sizeof(label), " %s " T_FAINT "%c ", _(names[i]), keys[i]);
+        else
+            snprintf(label, sizeof(label), " %s ", _(names[i]));
+        if (i == B_PACKETS && W.cap_seq > 1 && w >= 90)
+            snprintf(label + strlen(label), sizeof(label) - strlen(label), T_DIM "%llu ",
+                     (unsigned long long)(W.cap_seq - 1));
+        tw = tui_print(tx, y, x + w - 2 - tx, on ? TS(16, focused ? C_INFO : C_DIM, TA_BOLD) : TS(C_DIM, C_PANEL, 0),
+                       "%s", label);
+        tui_region(tx, y, tw, 1, R_BTAB + i);
+        tx += tw + 1;
+    }
     if (U.btab == B_LOG && U.log_only_node && nl_node_at(U.sel))
-        tui_print(tx + 2, y, 30, ST(C_WARN), " %s %s ", _("only"), nl_node_at(U.sel)->name);
+        tui_print(tx + 1, y, x + w - 3 - tx, TS(16, C_WARN, TA_BOLD), " %s %s ", _("only"), nl_node_at(U.sel)->name);
     if (iw < 20 || ih < 1)
         return;
+    tui_clip_push(ix, iy, iw, ih);
     switch (U.btab) {
-    case B_LOG:     draw_log(ix, iy, iw, ih); break;
+    case B_LOG:
+        total = draw_log(ix, iy, iw, ih);
+        tui_clip_pop();                     /* the scroll bar sits on the right border */
+        tui_scrollbar(x + w - 1, iy, ih, total, total - ih - U.log_off, ih);
+        return;
+    case B_GUIDE:
+        total = draw_guide(ix, iy, iw, ih);
+        tui_clip_pop();
+        tui_scrollbar(x + w - 1, iy, ih, total, U.guide_scroll, ih);
+        return;
     case B_PACKETS: draw_packets(ix, iy, iw, ih); break;
     case B_SEQ:     draw_sequence(ix, iy, iw, ih); break;
-    case B_GRAPHS:  draw_graphs(ix, iy, iw, ih); break;
-    default:        draw_guide(ix, iy, iw, ih); break;
+    default:        draw_graphs(ix, iy, iw, ih); break;
     }
+    tui_clip_pop();
 }
 
 /* ------------------------------------------------------------------ */
 /* Frame                                                              */
 /* ------------------------------------------------------------------ */
 
-static void draw_help(int W_, int H)
+static void draw_help(int Wd, int H)
 {
-    static const char *const keys[][2] = {
-        { "space", N_("pause / resume") },
-        { ".", N_("when paused: advance to the next event") },
-        { "+  -", N_("faster / slower") },
-        { "a", N_("skip idle time automatically (on/off)") },
-        { "1 2 3", N_("detail: overview, protocol messages, every frame") },
-        { "Tab", N_("move the focus: network, node, bottom panel") },
-        { "← → ↑ ↓", N_("focused panel: select node / change tab / scroll") },
-        { "n  N", N_("next / previous node") },
-        { "l p s g u", N_("bottom panel: log, packets, sequence, graphs, guide") },
-        { "Enter", N_("packets: open or close the dissection of the selected frame") },
-        { "[  ]", N_("packet dissection: previous / next field (highlights its bytes)") },
-        { "f", N_("log: show only the selected node (on/off)") },
-        { "z", N_("zoom the focused panel to the whole window") },
-        { "k", N_("crash / recover the selected node") },
-        { ":", N_("command line (h1 ping h2 · link a b down · help)") },
-        { "?", N_("this help") },
-        { "q", N_("quit") },
+    static const struct { const char *head; const char *keys[8][2]; } groups[] = {
+        { N_("Time"), {
+            { "space", N_("pause / resume") },
+            { ".", N_("when paused: advance to the next event") },
+            { "+  -", N_("faster / slower") },
+            { "a", N_("skip idle time automatically (on/off)") } } },
+        { N_("What you see"), {
+            { "1 2 3", N_("detail: overview, protocol messages, every frame") },
+            { "l p s g u", N_("bottom panel: log, packets, sequence, graphs, guide") },
+            { "z", N_("zoom the focused panel to the whole window") },
+            { "f", N_("log: show only the selected node (on/off)") } } },
+        { N_("Moving around"), {
+            { "Tab", N_("move the focus: network, node, bottom panel") },
+            { "← → ↑ ↓", N_("focused panel: select node / change tab / scroll") },
+            { "n  N", N_("next / previous node") },
+            { "PgUp PgDn", N_("scroll a page (End: back to the newest)") },
+            { N_("mouse"), N_("click a node, a tab or a key; the wheel scrolls") } } },
+        { N_("Packets"), {
+            { "Enter", N_("open / close the dissection of the selected frame") },
+            { "[  ]", N_("previous / next field, its bytes highlighted") } } },
+        { N_("Acting on the lab"), {
+            { "k", N_("crash / recover the selected node") },
+            { ":", N_("command line (h1 ping h2 · link a b down · help)") },
+            { "Ctrl+L", N_("redraw the screen") },
+            { "?", N_("this help") },
+            { "q", N_("quit") } } },
     };
-    int n = (int)(sizeof(keys) / sizeof(keys[0])), w = W_ < 96 ? W_ : 96, h = n + 4, x = (W_ - w) / 2,
-        y = (H - h) / 2, i;
+    int ng = (int)(sizeof(groups) / sizeof(groups[0])), g, i, rows[8], cols, colw, total = 0, w, h, x, y, kw = 11;
+    int col_h[2] = { 0, 0 }, col_of[8];
 
+    for (g = 0; g < ng; g++) {
+        for (i = 0; i < 8 && groups[g].keys[i][0]; i++)
+            ;
+        rows[g] = i + 2;                    /* heading, keys, blank line */
+        total += rows[g];
+    }
+    cols = Wd >= 136 || (Wd >= 100 && H < total + 3) ? 2 : 1;
+    /* two columns: groups go to the shorter one, in order */
+    for (g = 0; g < ng; g++) {
+        int c = cols == 2 && col_h[1] < col_h[0] ? 1 : 0;
+        if (cols == 2 && g == 0)
+            c = 0;
+        col_of[g] = c;
+        col_h[c] += rows[g];
+    }
+    colw = cols == 2 ? ((Wd < 140 ? Wd : 140) - 4) / 2 : (Wd - 4 < 80 ? Wd - 4 : 80);
+    w = cols * colw + 4;
+    if (w > Wd)
+        w = Wd;
+    h = (col_h[0] > col_h[1] ? col_h[0] : col_h[1]) + 3;
+    if (h > H)
+        h = H;
+    x = (Wd - w) / 2;
+    y = (H - h) / 2;
     if (x < 0) x = 0;
     if (y < 0) y = 0;
     tui_fill(x, y, w, h, TS(C_TEXT, C_PANEL, 0));
-    tui_box(x, y, w, h, TS(C_INFO, C_PANEL, 0), _("Keys"));
-    for (i = 0; i < n; i++)
-    {
-        tui_print(x + 3, y + 2 + i, 12, TS(C_TEXT, C_PANEL, 0), T_KEY " %s ", keys[i][0]);
-        tui_print(x + 16, y + 2 + i, w - 19, TS(C_TEXT, C_PANEL, 0), "%s", _(keys[i][1]));
+    tui_box(x, y, w, h, TS(C_INFO, C_PANEL, TA_BOLD), _("Keys"));
+    tui_shadow(x, y, w, h);
+    tui_region(x, y, w, h, R_HELP);
+    tui_print_right(x + 2, y + h - 1, w - 4, TS(C_DIM, C_PANEL, 0), " %s ", _("any key closes this help"));
+    tui_clip_push(x + 1, y + 1, w - 2, h - 2);
+    col_h[0] = col_h[1] = 0;
+    for (g = 0; g < ng; g++) {
+        int c = col_of[g], cx = x + 3 + c * colw, cy = y + 2 + col_h[c];
+
+        tui_print(cx, cy, colw - 4, TS(C_WARN, C_PANEL, TA_BOLD), "%s", _(groups[g].head));
+        for (i = 0; i < 8 && groups[g].keys[i][0]; i++) {
+            tui_print(cx, cy + 1 + i, kw, TS(C_TEXT, C_PANEL, 0), T_KEY " %s ", _(groups[g].keys[i][0]));
+            tui_print(cx + kw + 1, cy + 1 + i, colw - kw - 5, TS(C_TEXT, C_PANEL, 0), "%s", _(groups[g].keys[i][1]));
+        }
+        col_h[c] += rows[g];
     }
+    tui_clip_pop();
+}
+
+static void draw_top(int Wd)
+{
+    char right[400], sp[32];
+    int rw, compact = Wd < 100, lx;
+    const nl_node *n = nl_node_at(U.sel);
+    const char *state;
+
+    if (W.speed > 0.505)                /* 2.5×, 1×, 0.6× */
+        snprintf(sp, sizeof(sp), "%.3g×", W.speed);
+    else                                /* slow motion: 1/2×, 1/108× */
+        snprintf(sp, sizeof(sp), "1/%.3g×", 1.0 / W.speed);
+    state = W.waiting ? T_CHIP_WARN " ◷ " : W.paused ? T_CHIP_WARN " ‖ " : T_CHIP_OK " ▶ ";
+    tui_fill(0, 0, Wd, 1, TS(C_TEXT, C_PANEL, 0));
+    if (compact)
+        snprintf(right, sizeof(right), "%s" T_RESET " %s " T_DIM "%s" T_RESET " " T_CHIP_DATA " %d ", state,
+                 clock_str(W.now), sp, W.detail);
+    else
+        snprintf(right, sizeof(right),
+                 "%s%s " T_RESET "  " T_DIM "t" T_RESET " " T_BOLD "%s" T_RESET "   " T_DIM "%s" T_RESET " %s%s   "
+                 T_DIM "%s" T_RESET " %s%s%s",
+                 state, W.waiting ? _("waiting") : W.paused ? _("paused") : _("running"), clock_str(W.now), _("speed"),
+                 sp, U.autoskip && W.mode == NL_MODE_RUN ? " " T_FAINT "+skip" T_RESET : "", _("detail"),
+                 W.detail == 1 ? T_CHIP_DATA " 1 " T_RESET : T_CHIP_OFF " 1 " T_RESET,
+                 W.detail == 2 ? T_CHIP_DATA " 2 " T_RESET : T_CHIP_OFF " 2 " T_RESET,
+                 W.detail == 3 ? T_CHIP_DATA " 3 " T_RESET : T_CHIP_OFF " 3 " T_RESET);
+    rw = tui_text_width(right);
+    if (rw > Wd - 20)
+        rw = Wd - 20;
+    tui_print_right(Wd - 1 - rw, 0, rw, TS(C_TEXT, C_PANEL, 0), "%s", right);
+    lx = tui_print(0, 0, Wd - rw - 2, TS(16, C_INFO, TA_BOLD), " ◆ hoplab ");
+    lx += tui_print(lx + 1, 0, Wd - rw - lx - 3, TS(C_BRIGHT, C_PANEL, TA_BOLD), "%s",
+                    W.mode == NL_MODE_NODE && n && compact ? n->name : W.m.title) + 1;
+    if (!compact && W.mode != NL_MODE_RUN)
+        lx += tui_print(lx + 1, 0, Wd - rw - lx - 3, TS(16, 60, TA_BOLD), " %s ",
+                        W.mode == NL_MODE_NODE ? _("node") : _("monitor")) + 1;
+    /* how far the lab has gone along its scheduled duration */
+    if (!compact && W.duration > 0) {
+        int avail = Wd - 1 - rw - lx - 4, bw = avail - 11;
+        double f = (double)W.now / (double)W.duration;
+
+        if (bw > 30)
+            bw = 30;
+        if (bw >= 8) {
+            int bx = Wd - 1 - rw - 3 - bw - 10, done = (int)(f * bw + 0.5), i;
+
+            if (done > bw)
+                done = bw;
+            /* a thin line: what has run, bright; what is left, faint */
+            for (i = 0; i < bw; i++)
+                tui_put(bx + i, 0, i < done ? TS(f > 1.0 ? C_DIM : C_INFO, C_PANEL, TA_BOLD) : TS(C_FAINT, C_PANEL, 0),
+                        i < done ? "━" : "─");
+            tui_print(bx + bw + 1, 0, 10, TS(C_DIM, C_PANEL, 0), "%s%s", nl_time_str(W.duration), f > 1.0 ? "+" : "");
+        }
+    }
+}
+
+static void draw_footer(int Wd, int H)
+{
+    tui_keyhint k[12];
+    int n = 0, rx;
+    static const tui_keyhint right[] = { { "?", N_("help"), '?' }, { "q", N_("quit"), 'q' } };
+    tui_keyhint rt[2];
+
+    tui_fill(0, H - 1, Wd, 1, TS(C_DIM, C_PANEL, 0));
+    if (U.cmd_active) {
+        int pw = tui_print(1, H - 1, 3, TS(C_INFO, C_PANEL, TA_BOLD), ":");
+        nl_ui_input(1 + pw, H - 1, Wd - 3 - pw, U.cmd, U.cmd_cursor, TS(C_BRIGHT, C_PANEL, 0), 1, NULL);
+        return;
+    }
+    rt[0] = right[0];
+    rt[1] = right[1];
+    rt[0].label = _(right[0].label);
+    rt[1].label = _(right[1].label);
+    rx = tui_text_width(" ? ") + 1 + tui_text_width(rt[0].label) + 2 + tui_text_width(" q ") + 1 +
+         tui_text_width(rt[1].label);
+    if (U.status[0] && rdt_now_ms() < U.status_until) {
+        tui_print(1, H - 1, Wd - rx - 4, TS(16, U.status_err ? C_ERR : C_OK, TA_BOLD), " %s ", U.status);
+    } else {
+        k[n].key = "space"; k[n].label = W.paused ? _("resume") : _("pause"); k[n++].code = ' ';
+        if (W.paused) {
+            k[n].key = "."; k[n].label = _("step"); k[n++].code = '.';
+        }
+        k[n].key = "+ -"; k[n].label = _("speed"); k[n++].code = 0;
+        k[n].key = "1 2 3"; k[n].label = _("detail"); k[n++].code = 0;
+        k[n].key = "Tab"; k[n].label = _("focus"); k[n++].code = NK_TAB;
+        k[n].key = "n"; k[n].label = _("node"); k[n++].code = 'n';
+        k[n].key = "l p s g u"; k[n].label = _("views"); k[n++].code = 0;
+        k[n].key = ":"; k[n].label = _("command"); k[n++].code = ':';
+        if (U.btab == B_PACKETS && U.focus == F_BOTTOM) {
+            k[n].key = "Enter"; k[n].label = _("dissect"); k[n++].code = NK_ENTER;
+        }
+        tui_keyhints(1, H - 1, Wd - rx - 4, TS(C_DIM, C_PANEL, 0), k, n);
+    }
+    if (Wd >= rx + 20)
+        tui_keyhints(Wd - rx - 1, H - 1, rx, TS(C_DIM, C_PANEL, 0), rt, 2);
 }
 
 static void render(void)
 {
-    int Wd, H, top = 1, mh, bh, rw, x0 = 0, compact;
-    char sp[32];
+    int Wd, H, top = 1, mh, bh, rw;
 
     if (!tui_frame_begin())
         return;
@@ -1116,77 +1649,30 @@ static void render(void)
         tui_frame_end();
         return;
     }
-    compact = Wd < 100 || H < 28;
-    if (W.speed >= 0.995)
-        snprintf(sp, sizeof(sp), "%.3g×", W.speed);
-    else
-        snprintf(sp, sizeof(sp), "1/%.3g×", 1.0 / W.speed);
-    tui_fill(0, 0, Wd, 1, TS(C_TEXT, C_PANEL, 0));
-    if (compact) {
-        const nl_node *n = nl_node_at(U.sel);
-        tui_print(1, 0, Wd - 30, TS(C_BRIGHT, C_PANEL, TA_BOLD), T_INFO "hoplab" T_RESET " ▸ %s",
-                  W.mode == NL_MODE_NODE && n ? n->name : W.m.title);
-        tui_print(Wd - 28, 0, 28, TS(C_TEXT, C_PANEL, 0), "%10.3f ms %s %s " T_CHIP_DATA " %d ", W.now / 1000.0,
-                  W.paused ? T_WARN "‖" T_RESET : T_OK "▶" T_RESET, sp, W.detail);
-    } else {
-        tui_print(1, 0, Wd - 60, TS(C_BRIGHT, C_PANEL, TA_BOLD), T_INFO "hoplab" T_RESET " ▸ %s%s", W.m.title,
-                  W.mode == NL_MODE_NODE ? _("  [node]") : W.mode == NL_MODE_MONITOR ? _("  [monitor]") : "");
-        tui_print(Wd - 58, 0, 58, TS(C_TEXT, C_PANEL, 0),
-                  T_DIM "t" T_RESET " %10.3f ms  %s  " T_DIM "%s" T_RESET " %s%s  " T_DIM "%s" T_RESET " %s%s%s",
-                  W.now / 1000.0, W.paused ? T_CHIP_WARN " ‖ " T_RESET : T_OK "▶" T_RESET, _("speed"), sp,
-                  U.autoskip && W.mode == NL_MODE_RUN ? T_DIM "+skip" T_RESET : "", _("detail"),
-                  W.detail == 1 ? T_CHIP_DATA " 1 " : T_CHIP_OFF " 1 ",
-                  W.detail == 2 ? T_CHIP_DATA " 2 " : T_CHIP_OFF " 2 ",
-                  W.detail == 3 ? T_CHIP_DATA " 3 " : T_CHIP_OFF " 3 ");
-    }
-
+    draw_top(Wd);
     if (U.zoom) {
         if (U.focus == F_MAP)       draw_map(0, top, Wd, H - 1 - top);
         else if (U.focus == F_NODE) draw_node(0, top, Wd, H - 1 - top);
         else                        draw_bottom(0, top, Wd, H - 1 - top);
-    } else if (compact) {
+    } else if (Wd < 100 || H < 28) {
         /* one column: the map or the node (whichever has the focus, or was
          * focused last) above the bottom panel */
-        static int upper = F_NODE;
-
         if (U.focus != F_BOTTOM)
-            upper = U.focus;
+            U.upper = U.focus;
         mh = (H - 2) / 2;
-        if (upper == F_MAP) draw_map(0, top, Wd, mh);
-        else                draw_node(0, top, Wd, mh);
+        if (U.upper == F_MAP) draw_map(0, top, Wd, mh);
+        else                  draw_node(0, top, Wd, mh);
         draw_bottom(0, top + mh, Wd, H - 2 - mh);
     } else {
         bh = (H - 2) * 2 / 5;
         if (bh < 8) bh = 8;
         mh = H - 2 - bh;
         rw = Wd >= 150 ? 62 : Wd >= 110 ? 48 : 38;
-        draw_map(x0, top, Wd - rw, mh);
+        draw_map(0, top, Wd - rw, mh);
         draw_node(Wd - rw, top, rw, mh);
         draw_bottom(0, top + mh, Wd, bh);
     }
-
-    if (U.cmd_active) {
-        tui_fill(0, H - 1, Wd, 1, TS(C_TEXT, C_PANEL, 0));
-        tui_print(0, H - 1, Wd, TS(C_BRIGHT, C_PANEL, 0), T_INFO ":" T_RESET "%s", U.cmd);
-        tui_put(1 + char_col(U.cmd, U.cmd_cursor), H - 1, TS(16, C_BRIGHT, 0),
-                U.cmd[U.cmd_cursor] && (unsigned char)U.cmd[U.cmd_cursor] < 0x80
-                ? (char[]){ U.cmd[U.cmd_cursor], 0 } : " ");
-    } else if (U.status[0] && rdt_now_ms() < U.status_until) {
-        tui_print(1, H - 1, Wd - 2, ST(U.status_err ? C_ERR : C_OK), "%s", U.status);
-    } else {
-        static const char *const keys[][2] = {
-            { "space", N_("pause") }, { ".", N_("step") }, { "+ -", N_("speed") }, { "1 2 3", N_("detail") },
-            { "Tab", N_("focus") }, { "n", N_("node") }, { "l p s g u", N_("views") }, { ":", N_("command") },
-            { "?", N_("help") }, { "q", N_("quit") },
-        };
-        char foot[600];
-        size_t len = 0, i;
-
-        for (i = 0; i < sizeof(keys) / sizeof(keys[0]) && len < sizeof(foot) - 60; i++)
-            len += (size_t)snprintf(foot + len, sizeof(foot) - len, T_KEY " %s " T_RESET " %s  ", keys[i][0],
-                                    _(keys[i][1]));
-        tui_draw_footer(H - 1, Wd, foot);
-    }
+    draw_footer(Wd, H);
     if (U.help)
         draw_help(Wd, H);
     tui_frame_end();
@@ -1211,7 +1697,7 @@ static void select_node(int delta)
 {
     if (W.nnodes == 0)
         return;
-    U.sel = (U.sel + delta + W.nnodes) % W.nnodes;
+    U.sel = ((U.sel + delta) % W.nnodes + W.nnodes) % W.nnodes;
     U.node_scroll = 0;
 }
 
@@ -1238,8 +1724,10 @@ static void select_dir(int dx, int dy)
             pick = i;
         }
     }
-    if (pick >= 0)
+    if (pick >= 0) {
         U.sel = pick;
+        U.node_scroll = 0;
+    }
 }
 
 static void move_packet(int delta)
@@ -1252,8 +1740,12 @@ static void move_packet(int delta)
         sel = sel + (uint64_t)delta >= newest ? 0 : sel + (uint64_t)delta;      /* 0 = follow */
     else
         sel = sel > (uint64_t)(-delta) ? sel - (uint64_t)(-delta) : 1;
-    if (sel && !nl_cap_get(sel))
-        sel = 0;
+    if (sel && !nl_cap_get(sel)) {
+        /* overwritten in the ring: the oldest one still kept */
+        sel = W.cap_seq > NL_CAP_RING ? W.cap_seq - NL_CAP_RING + 1 : 1;
+        if (!nl_cap_get(sel))
+            sel = 0;
+    }
     U.pkt_sel = sel;
     U.field_sel = 0;
 }
@@ -1281,12 +1773,88 @@ static void run_command(void)
     U.cmd_cursor = 0;
 }
 
+/* Scroll the panel that has the focus (or the one under the mouse) */
+static void scroll_panel(int panel, int delta)
+{
+    if (panel == F_NODE) {
+        U.node_scroll += delta;
+        if (U.node_scroll < 0)
+            U.node_scroll = 0;
+    } else if (panel == F_BOTTOM) {
+        if (U.btab == B_LOG) {
+            U.log_off -= delta;
+            if (U.log_off < 0)
+                U.log_off = 0;
+        } else if (U.btab == B_PACKETS || U.btab == B_SEQ) {
+            move_packet(U.btab == B_SEQ ? delta : -delta);
+        } else if (U.btab == B_GUIDE) {
+            U.guide_scroll += delta;
+            if (U.guide_scroll < 0)
+                U.guide_scroll = 0;
+        }
+    }
+}
+
+static void on_key(int k);
+
+static void on_mouse(const tui_mouse_ev *m)
+{
+    int id = tui_region_at(m->x, m->y), key = tui_click_key(m);
+    int panel = id == R_MAP || (id >= R_NODE_AT && id < R_NODE_AT + NL_MAX_NODES) ? F_MAP
+              : id == R_NODEP || (id >= R_NTAB && id < R_NTAB + 100) ? F_NODE
+              : id == R_BOTTOM || (id >= R_BTAB && id < R_BTAB + B_COUNT) ||
+                (id >= R_PKT_ROW && id < R_PKT_ROW + MAX_PKT_ROWS) ? F_BOTTOM : -1;
+
+    if (U.help) {
+        U.help = 0;
+        return;
+    }
+    if (m->button == TUI_MB_WHEEL_UP || m->button == TUI_MB_WHEEL_DOWN) {
+        if (panel >= 0)
+            scroll_panel(panel, m->button == TUI_MB_WHEEL_UP ? -3 : 3);
+        return;
+    }
+    if (m->button != TUI_MB_LEFT)
+        return;
+    if (key != TK_NONE) {
+        on_key(key);
+        return;
+    }
+    if (panel >= 0 && !U.cmd_active)
+        U.focus = panel;
+    if (id >= R_NODE_AT && id < R_NODE_AT + NL_MAX_NODES) {
+        if (U.sel != id - R_NODE_AT)
+            U.node_scroll = 0;
+        U.sel = id - R_NODE_AT;
+    } else if (id >= R_NTAB && id < R_NTAB + 100) {
+        U.node_tab = id - R_NTAB;
+        U.node_scroll = 0;
+    } else if (id >= R_BTAB && id < R_BTAB + B_COUNT) {
+        U.btab = id - R_BTAB;
+    } else if (id >= R_PKT_ROW && id < R_PKT_ROW + MAX_PKT_ROWS) {
+        uint64_t s = U.pkt_row[id - R_PKT_ROW];
+        if (s && s == (U.pkt_sel ? U.pkt_sel : W.cap_seq - 1))
+            U.pkt_detail = !U.pkt_detail;
+        else if (s)
+            U.pkt_sel = s;
+        U.field_sel = 0;
+    }
+}
+
 static void on_key(int k)
 {
     nl_node *n = nl_node_at(U.sel);
     const char *names[4 + NL_MAX_MODS];
     int nt = n ? node_tabs(n, names, 4 + NL_MAX_MODS) : 1;
 
+    if (k == NK_MOUSE) {
+        on_mouse(tui_last_mouse());
+        return;
+    }
+    if (k == TK_CTRL('l')) {
+        tui_redraw();
+        return;
+    }
     if (U.cmd_active) {
         if (k == NK_ENTER) {
             U.cmd_active = 0;
@@ -1302,11 +1870,13 @@ static void on_key(int k)
         } else if (k == NK_DOWN) {
             if (U.hist_pos < U.nhist - 1)
                 snprintf(U.cmd, sizeof(U.cmd), "%s", U.hist[++U.hist_pos % 16]);
-            else
+            else {
+                U.hist_pos = U.nhist;
                 U.cmd[0] = '\0';
+            }
             U.cmd_cursor = (int)strlen(U.cmd);
         } else if (k == NK_TAB) {
-            /* complete a node name */
+            /* complete a node name: the first that starts with the word */
             char *sp = strrchr(U.cmd, ' ');
             const char *word = sp ? sp + 1 : U.cmd;
             int i;
@@ -1337,6 +1907,9 @@ static void on_key(int k)
             nl_time t = nl_next_event();
             if (t >= 0)
                 nl_step(t);
+            announce_notes();
+        } else {
+            set_status(0, "%s", _("pause first (space), then . advances one event at a time"));
         }
         return;
     case '+': case '=': W.speed *= 2; if (W.speed > 1000) W.speed = 1000; return;
@@ -1353,8 +1926,8 @@ static void on_key(int k)
     case 's': U.btab = B_SEQ; U.focus = F_BOTTOM; return;
     case 'g': U.btab = B_GRAPHS; U.focus = F_BOTTOM; return;
     case 'u': U.btab = B_GUIDE; U.focus = F_BOTTOM; return;
-    case 'f': U.log_only_node = !U.log_only_node; return;
-    case '?': case 'h': U.help = 1; return;
+    case 'f': U.log_only_node = !U.log_only_node; U.log_off = 0; return;
+    case '?': case 'h': case NK_F1: U.help = 1; return;
     case ':': case '/': U.cmd_active = 1; U.cmd[0] = '\0'; U.cmd_cursor = 0; U.hist_pos = U.nhist; return;
     case '[': if (U.field_sel > 0) U.field_sel--; return;
     case ']': U.field_sel++; return;
@@ -1363,6 +1936,9 @@ static void on_key(int k)
             char cmd[64];
             snprintf(cmd, sizeof(cmd), "node %s %s", n->name, n->up ? "down" : "up");
             nl_exec(cmd);
+            set_status(0, n->up ? _("%s recovered") : _("%s crashed"), n->name);
+        } else if (n) {
+            set_status(1, "%s", _("this node runs in another process"));
         }
         return;
     default: break;
@@ -1374,51 +1950,56 @@ static void on_key(int k)
         else if (k == NK_DOWN)  select_dir(0, 1);
         else if (k == NK_ENTER) U.focus = F_NODE;
     } else if (U.focus == F_NODE) {
-        if (k == NK_LEFT)       U.node_tab = (U.node_tab + nt - 1) % nt;
-        else if (k == NK_RIGHT) U.node_tab = (U.node_tab + 1) % nt;
+        int page = tui_height() / 3;
+        if (k == NK_LEFT)       { U.node_tab = (U.node_tab + nt - 1) % nt; U.node_scroll = 0; }
+        else if (k == NK_RIGHT) { U.node_tab = (U.node_tab + 1) % nt; U.node_scroll = 0; }
         else if (k == NK_UP)    select_node(-1);
         else if (k == NK_DOWN)  select_node(1);
+        else if (k == NK_PGUP)  scroll_panel(F_NODE, -page);
+        else if (k == NK_PGDN)  scroll_panel(F_NODE, page);
+        else if (k == NK_HOME)  U.node_scroll = 0;
     } else {
         int page = tui_height() / 3;
         if (k == NK_LEFT)       U.btab = (U.btab + B_COUNT - 1) % B_COUNT;
         else if (k == NK_RIGHT) U.btab = (U.btab + 1) % B_COUNT;
         else if (U.btab == B_LOG) {
-            if (k == NK_UP)        U.log_off++;
-            else if (k == NK_DOWN) U.log_off = U.log_off > 0 ? U.log_off - 1 : 0;
-            else if (k == NK_PGUP) U.log_off += page;
-            else if (k == NK_PGDN) U.log_off = U.log_off > page ? U.log_off - page : 0;
+            if (k == NK_UP)        scroll_panel(F_BOTTOM, -1);
+            else if (k == NK_DOWN) scroll_panel(F_BOTTOM, 1);
+            else if (k == NK_PGUP) scroll_panel(F_BOTTOM, -page);
+            else if (k == NK_PGDN) scroll_panel(F_BOTTOM, page);
             else if (k == NK_END)  U.log_off = 0;
+            else if (k == NK_HOME) U.log_off = 1 << 30;      /* clamped when drawn */
         } else if (U.btab == B_PACKETS || U.btab == B_SEQ) {
             if (k == NK_UP)        move_packet(U.btab == B_SEQ ? -1 : 1);
             else if (k == NK_DOWN) move_packet(U.btab == B_SEQ ? 1 : -1);
             else if (k == NK_PGUP) move_packet(U.btab == B_SEQ ? -page : page);
             else if (k == NK_PGDN) move_packet(U.btab == B_SEQ ? page : -page);
             else if (k == NK_END)  U.pkt_sel = 0;
-            else if (k == NK_ENTER) {
+            else if (k == NK_HOME) move_packet(-(int)(W.cap_seq > 0x7fffffff ? 0x7fffffff : W.cap_seq));
+            else if (k == NK_ENTER && W.cap_seq > 1) {
                 if (!U.pkt_sel)
                     U.pkt_sel = W.cap_seq - 1;
                 U.btab = B_PACKETS;
                 U.pkt_detail = !U.pkt_detail;
             }
         } else if (U.btab == B_GUIDE) {
-            if (k == NK_UP)        U.guide_scroll = U.guide_scroll > 0 ? U.guide_scroll - 1 : 0;
-            else if (k == NK_DOWN) U.guide_scroll++;
-            else if (k == NK_PGUP) U.guide_scroll = U.guide_scroll > page ? U.guide_scroll - page : 0;
-            else if (k == NK_PGDN) U.guide_scroll += page;
+            if (k == NK_UP)        scroll_panel(F_BOTTOM, -1);
+            else if (k == NK_DOWN) scroll_panel(F_BOTTOM, 1);
+            else if (k == NK_PGUP) scroll_panel(F_BOTTOM, -page);
+            else if (k == NK_PGDN) scroll_panel(F_BOTTOM, page);
+            else if (k == NK_HOME) U.guide_scroll = 0;
         }
     }
 }
 
-int nl_ui_run(void)
+static void ui_state_init(void)
 {
-    struct pollfd pf[NL_MAX_NODES + 2];
-    int fds[NL_MAX_NODES + 1], nf, i, k;
-    long long last;
+    int i;
 
     memset(&U, 0, sizeof(U));
     U.autoskip = 1;
     U.cur_note = -1;
-    U.pkt_detail = 0;
+    U.upper = F_NODE;
     /* start on the first node that is ours, preferring one that is not a switch */
     for (i = W.nnodes - 1; i >= 0; i--)
         if (W.nodes[i].local || W.mode == NL_MODE_MONITOR)
@@ -1428,8 +2009,21 @@ int nl_ui_run(void)
             U.sel = i;
     if (!W.speed_set && W.mode == NL_MODE_RUN)    /* not chosen by the user or the scenario */
         W.speed = auto_speed();
+}
+
+int nl_ui_run(void)
+{
+    struct pollfd pf[NL_MAX_NODES + 2];
+    int fds[NL_MAX_NODES + 1], nf, i, k;
+    long long last;
+    char title[200];
+
+    ui_state_init();
+    tui_enable_mouse(1);
     if (!tui_init())
         return 1;
+    snprintf(title, sizeof(title), "hoplab — %s", W.m.title);
+    tui_set_title(title);
     nf = nl_net_fds(fds, NL_MAX_NODES + 1);
     pf[0].fd = STDIN_FILENO;
     pf[0].events = POLLIN;
@@ -1457,8 +2051,99 @@ int nl_ui_run(void)
     }
     tui_shutdown();
     if (W.nexpects) {
-        printf("%s — %s\n", W.m.title, _("expectations"));
+        tui_fprintf(stdout, T_BOLD "%s" T_RESET " — %s\n", W.m.title, _("expectations"));
         nl_expect_check(1);
     }
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Off-screen frame: `hoplab snapshot LAB`                            */
+/* ------------------------------------------------------------------ */
+
+/* Mouse tokens for --keys: click:X,Y  wheel-up:X,Y  wheel-down:X,Y */
+int nl_mouse_token(const char *tok, tui_mouse_ev *m)
+{
+    int x, y;
+
+    memset(m, 0, sizeof(*m));
+    m->press = 1;
+    if (sscanf(tok, "click:%d,%d", &x, &y) == 2)
+        m->button = TUI_MB_LEFT;
+    else if (sscanf(tok, "wheel-up:%d,%d", &x, &y) == 2)
+        m->button = TUI_MB_WHEEL_UP;
+    else if (sscanf(tok, "wheel-down:%d,%d", &x, &y) == 2)
+        m->button = TUI_MB_WHEEL_DOWN;
+    else
+        return 0;
+    m->x = x;
+    m->y = y;
+    return 1;
+}
+
+/* Feeds `keys` (space-separated tokens) to a screen, drawing after each:
+ * key names (nl_key_name), mouse tokens, or words typed character by
+ * character. Stops when on_key returns nonzero (the screen was closed). */
+int nl_snapshot_feed(const char *keys, int (*on_key)(int k), void (*draw)(void))
+{
+    char buf[1024], *tok, *save = NULL;
+
+    snprintf(buf, sizeof(buf), "%s", keys ? keys : "");
+    for (tok = strtok_r(buf, " ", &save); tok; tok = strtok_r(NULL, " ", &save)) {
+        tui_mouse_ev m;
+        int k, closed = 0;
+
+        if (nl_mouse_token(tok, &m)) {
+            tui_set_last_mouse(&m);
+            closed = on_key(TK_MOUSE);
+        } else if ((k = nl_key_name(tok)) != TK_NONE) {
+            closed = on_key(k);
+        } else {
+            const unsigned char *p = (const unsigned char *)tok;
+            int left = (int)strlen(tok), used;
+
+            while (left > 0 && !closed) {
+                k = tui_key_parse(p, left, &used, &m);
+                if (used <= 0)
+                    break;
+                if (k >= 0)
+                    closed = on_key(k);
+                p += used;
+                left -= used;
+            }
+        }
+        if (closed)
+            return 1;
+        draw();
+    }
+    return 0;
+}
+
+static int snap_key(int k)
+{
+    on_key(k);
+    return U.quit;
+}
+
+int nl_ui_snapshot(int w, int h, nl_time at, const char *keys)
+{
+    nl_offscreen = 1;
+    ui_state_init();
+    if (!tui_init_virtual(w, h))
+        return -1;
+    nl_log(NULL, NL_L_SIM, 1, 0, T_INFO "%s" T_RESET " — %s", W.m.title, _("press ? for the keys, u for the guide"));
+    /* the lab runs to `at` as it would on screen, notes included */
+    while (W.now < at) {
+        nl_time next = nl_next_event(), note = U.note_idx < W.nnotes ? W.notes[U.note_idx].t : -1;
+        nl_time t = next < 0 || next > at ? at : next;
+
+        if (note >= 0 && note < t)
+            t = note;
+        nl_step(t);
+        announce_notes();
+    }
+    announce_notes();
+    render();
+    nl_snapshot_feed(keys, snap_key, render);
     return 0;
 }

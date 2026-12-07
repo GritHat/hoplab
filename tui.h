@@ -2,8 +2,10 @@
  * tui.h - Terminal user interface for the RDT demos (and for hoplab).
  *
  * It draws on a cell buffer and sends only the changed cells to the terminal
- * (no flicker). It uses 256 ANSI colours and one-column Unicode characters
- * (box drawing, arrows, blocks).
+ * (no flicker). What the terminal can show is detected once (see
+ * tui_caps_detect): 256 colours, 16 colours, no colour at all (NO_COLOR),
+ * Unicode, the code page 437 of the Linux console, or plain ASCII. Drawing
+ * code always uses the full palette and Unicode; the output is adapted.
  *
  * If stdout is not a terminal (e.g. output redirected to a file) it switches
  * to "text" mode: no screen, only the event log on stdout.
@@ -16,6 +18,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdio.h>
 
 #include "channel.h"
 
@@ -42,6 +45,7 @@
 #define C_INFO     117
 #define C_PANEL    235    /* background of bars and inactive pills */
 #define C_SELECT   237    /* background of the highlighted row */
+#define C_SHADOW   233    /* shadow under dialogs */
 
 /* Attributes */
 #define TA_BOLD    1u
@@ -71,11 +75,15 @@ typedef struct {
 #define T_TIME   "\001" "t"
 #define T_CHAN   "\001" "c"
 #define T_INFO   "\001" "i"
+#define T_FAINT  "\001" "z"
+#define T_UNDER  "\001" "u"
 #define T_CHIP_DATA "\001" "D"  /* "chips" with a coloured background */
 #define T_CHIP_ACK  "\001" "A"
 #define T_CHIP_FIN  "\001" "F"
 #define T_CHIP_ERR  "\001" "R"
 #define T_CHIP_WARN "\001" "Y"
+#define T_CHIP_OK   "\001" "G"
+#define T_CHIP_INFO "\001" "I"
 #define T_CHIP_OFF  "\001" "O"
 #define T_KEY       "\001" "K"
 
@@ -83,14 +91,80 @@ typedef struct {
 #define TUI_MIN_W  72
 #define TUI_MIN_H  24
 
+/* ---- what the terminal can show ---- */
+enum { TUI_COLOR_NONE, TUI_COLOR_16, TUI_COLOR_256 };
+enum { TUI_GLYPH_UTF8, TUI_GLYPH_CP437, TUI_GLYPH_ASCII };
+
+typedef struct {
+    int color;          /* TUI_COLOR_* */
+    int glyphs;         /* TUI_GLYPH_* */
+    int screen;         /* the terminal can draw a screen at all (not TERM=dumb) */
+    int mouse;          /* the user allows mouse reporting (HOPLAB_MOUSE) */
+} tui_caps;
+
+typedef const char *(*tui_getenv_fn)(const char *name);
+
+/* From the environment (env NULL = getenv):
+ *   HOPLAB_COLOR  auto | 256 | 16 | none     NO_COLOR (any value: no colour)
+ *   HOPLAB_ASCII  1 | 0                      RDT_BASIC 1 | 0 (Linux console look)
+ *   HOPLAB_MOUSE  1 | 0                      TERM, COLORTERM, LC_ALL, LC_CTYPE, LANG */
+void tui_caps_detect(tui_caps *c, tui_getenv_fn env);
+const tui_caps *tui_get_caps(void);           /* detected on first use */
+void tui_set_caps(const tui_caps *c);
+/* --color WHEN: auto, always, never, 16, 256; -1 if WHEN means nothing */
+int  tui_color_option(const char *when);
+/* Colour depth to use for plain output on stream f (CLI commands) */
+int  tui_stream_color(FILE *f);
+/* The interactive screen can be used: stdin and stdout are terminals that can draw */
+int  tui_screen_ok(void);
+
 /* ---- life cycle ---- */
+void tui_enable_mouse(int on);  /* before tui_init: report clicks and the wheel */
 int  tui_init(void);           /* 1 = interactive screen, 0 = text mode */
 void tui_shutdown(void);
 int  tui_interactive(void);
 int  tui_should_quit(void);    /* Ctrl+C, SIGTERM, window closed */
-int  tui_key(void);            /* key pressed or -1 */
 void tui_wait(int fd, int ms); /* waits for data on fd or the keyboard, at most ms */
 long long tui_elapsed_ms(void);
+void tui_set_title(const char *title);   /* window title (restored on exit) */
+void tui_redraw(void);                    /* send the whole screen again at the next frame */
+
+/* ---- keyboard and mouse ---- */
+enum {
+    TK_NONE = -1, TK_MORE = -2,
+    TK_TAB = '\t', TK_ENTER = '\n', TK_ESC = 27, TK_BACKSPACE = 127,
+    TK_UP = 1000, TK_DOWN, TK_LEFT, TK_RIGHT, TK_PGUP, TK_PGDN, TK_HOME, TK_END,
+    TK_INSERT, TK_F1, TK_BTAB, TK_DEL, TK_MOUSE
+};
+#define TK_UTF8      0x200000           /* TK_UTF8 | code point: a character outside ASCII */
+#define TK_CTRL(c)   ((c) & 0x1f)
+
+enum { TUI_MB_LEFT = 0, TUI_MB_MIDDLE = 1, TUI_MB_RIGHT = 2, TUI_MB_WHEEL_UP = 64, TUI_MB_WHEEL_DOWN = 65 };
+typedef struct {
+    int button;         /* TUI_MB_* */
+    int x, y;           /* cell, 0-based, in drawing coordinates */
+    int press;          /* 1 press, 0 release */
+} tui_mouse_ev;
+
+/* Decodes the first key at b[0..n): plain bytes, UTF-8, CSI/SS3 sequences
+ * (arrows, Home/End, PgUp/PgDn, Delete, F1, Shift+Tab, with or without
+ * modifiers) and mouse reports (SGR and X10). *used is set to the bytes it
+ * takes. Returns the key, TK_NONE for a complete sequence that means nothing
+ * here, or TK_MORE when b is only the beginning of one (*used = 0). Mouse
+ * reports return TK_MOUSE and fill *m (coordinates as sent: 0-based). */
+int  tui_key_parse(const unsigned char *b, int n, int *used, tui_mouse_ev *m);
+int  tui_key(void);                        /* decoded key, or TK_NONE */
+const tui_mouse_ev *tui_last_mouse(void);  /* after tui_key() returned TK_MOUSE */
+void tui_set_last_mouse(const tui_mouse_ev *m);   /* tests: a click as if it came from the terminal */
+/* UTF-8 encoding of a key returned by tui_key (TK_UTF8 or ASCII); 0 if none */
+int  tui_key_utf8(int key, char out[5]);
+
+/* Clickable areas, registered while drawing a frame and valid until the next */
+void tui_region(int x, int y, int w, int h, int id);
+int  tui_region_at(int x, int y);          /* id of the last region drawn there, or -1 */
+#define TUI_REGION_KEY 0x100000            /* region id = TUI_REGION_KEY + key: a click types the key */
+/* The key a click types (TUI_REGION_KEY regions), or TK_NONE */
+int  tui_click_key(const tui_mouse_ev *m);
 
 /* ---- drawing (between tui_frame_begin and tui_frame_end) ---- */
 int  tui_frame_begin(void);    /* 0 if there is nothing to draw (text mode) */
@@ -103,7 +177,10 @@ int  tui_print(int x, int y, int maxw, tstyle base, const char *fmt, ...)
      __attribute__((format(printf, 5, 6)));
 int  tui_print_center(int x, int y, int w, tstyle base, const char *fmt, ...)
      __attribute__((format(printf, 5, 6)));
+int  tui_print_right(int x, int y, int w, tstyle base, const char *fmt, ...)
+     __attribute__((format(printf, 5, 6)));
 int  tui_text_width(const char *markup);
+int  tui_cp_width(unsigned cp);            /* columns of a code point: 0, 1 or 2 */
 /* Text with markup that wraps on words and on \n; draws at most maxh rows
  * (maxh = 0: only measure) and returns the rows needed */
 int  tui_print_wrapped(int x, int y, int w, int maxh, tstyle base, const char *text);
@@ -114,6 +191,49 @@ void tui_box(int x, int y, int w, int h, tstyle border, const char *title);
 void tui_bar(int x, int y, int w, double frac, short color);
 void tui_pill(int x, int y, int w, const char *text, int active, short active_bg);
 void tui_too_small(int minw, int minh);
+/* Drawing outside the rectangle is ignored until tui_clip_pop (nested
+ * rectangles intersect); a frame starts with no clipping */
+void tui_clip_push(int x, int y, int w, int h);
+void tui_clip_pop(void);
+/* Darkens the cells along the right and bottom edges of a dialog at x, y, w, h */
+void tui_shadow(int x, int y, int w, int h);
+/* What is already drawn there recedes (under a dialog): faint, without bold */
+void tui_dim(int x, int y, int w, int h);
+/* Vertical scroll bar on column x, rows y .. y+h-1, for `total` lines of
+ * which `visible` are shown starting at `first`; nothing if all fit */
+void tui_scrollbar(int x, int y, int h, int total, int first, int visible);
+/* Mark of the selected row (a coloured bar) */
+void tui_accent(int x, int y, short color, short bg);
+
+/* Key hints: a chip with the key, then what it does. Hints that do not fit
+ * are left out whole, from the end; each chip can be clicked (it types
+ * `code`, if not 0). Returns the columns used. */
+typedef struct {
+    const char *key, *label;
+    int         code;
+} tui_keyhint;
+int  tui_keyhints(int x, int y, int w, tstyle base, const tui_keyhint *k, int n);
+
+/* ---- off-screen rendering (tests, `hoplab snapshot`) ---- */
+int  tui_init_virtual(int w, int h);       /* frames are kept in memory, never shown */
+int  tui_row_text(int y, char *out, size_t n);   /* row y of the last frame as shown, no styles */
+int  tui_row_ansi(int y, char *out, size_t n);   /* the same with SGR colour codes */
+const char *tui_cell(int x, int y, tstyle *st);  /* glyph (as drawn) and style of a cell */
+const char *tui_virtual_output(size_t *len);     /* bytes the last frame would have sent */
+/* Every box drawn in the last frame still has its side borders (nothing
+ * drawn over them, except by boxes drawn later on top). Returns the number
+ * of damaged cells and describes the first ones in report. */
+int  tui_check_frame(char *report, size_t n);
+/* Glyph as the terminal receives it in the current mode (CP437, ASCII) */
+const char *tui_glyph_out(const char *utf8);
+
+/* ---- plain output with the same markup (CLI commands) ---- */
+/* Markup -> SGR escape codes for colour depth `color` (TUI_COLOR_NONE:
+ * markup removed); characters adapted to the terminal's glyphs. Control
+ * characters other than \n and \t are dropped. Returns the length. */
+size_t tui_markup_ansi(const char *in, char *out, size_t n, int color);
+/* printf with markup to f: colours only if f is a terminal (or --color always) */
+int  tui_fprintf(FILE *f, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 
 /* ---- event log ---- */
 void tui_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

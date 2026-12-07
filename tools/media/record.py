@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Record the hoplab demo: screenshots, preview GIF, video with music.
 
-    tools/media/record.py [--out media] [--only ping,tcp] [--keep]
+    tools/media/record.py [--out media] [--only ping,tcp] [--no-video] [--keep]
 
 It drives the real program inside a private tmux server (its own socket: your
 tmux sessions are not touched), captures the screen as text with colour codes
@@ -209,6 +209,8 @@ def main():
     ap.add_argument("--out", default="media")
     ap.add_argument("--only", default="")
     ap.add_argument("--keep", action="store_true", help="keep the frames directory")
+    ap.add_argument("--no-video", action="store_true",
+                    help="stills and the preview GIF only: leave the video and the soundtrack as they are")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     # HOPLAB_MEDIA_TMP: a SHORT directory (tmux socket paths are limited to about 100 bytes)
@@ -264,21 +266,23 @@ def main():
             shot = frame(name, t).crop(box)
             shot.resize((1440, 1440 * shot.height // shot.width)).save(
                 os.path.join(a.out, f"screenshot-{out}.png"), optimize=True)
-    thumbnail(hero, os.path.join(a.out, "thumbnail.png"))
+    if not a.no_video:
+        thumbnail(hero, os.path.join(a.out, "thumbnail.png"))      # it stands for the video
     title.resize((1280, 720)).save(os.path.join(a.out, "social-card.png"), optimize=True)
 
-    if not only:
+    ff = ["ffmpeg", "-v", "error", "-y"]
+    if not only and not a.no_video:
         print(f"music and video ({seconds:.1f} s)")
         wav = os.path.join(tmp, "round-trip.wav")
         subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), "music.py"), wav, f"{seconds:.2f}"],
                        check=True)
-        ff = ["ffmpeg", "-v", "error", "-y"]
         subprocess.run(ff + ["-framerate", str(FPS), "-i", os.path.join(fdir, "%05d.png"), "-i", wav,
                              "-c:v", "libx264", "-preset", "slow", "-crf", "23", "-pix_fmt", "yuv420p", "-r", "24",
                              "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart",
                              os.path.join(a.out, "hoplab-demo.mp4")], check=True)
         subprocess.run(ff + ["-i", wav, "-c:a", "libvorbis", "-q:a", "5", os.path.join(a.out, "round-trip.ogg")],
                        check=True)
+    if "ping" in first:
         # silent preview for the README: the ping lab, small
         s0, n = first["ping"], int(15.0 * FPS)
         subprocess.run(ff + ["-framerate", str(FPS), "-start_number", str(s0), "-i",

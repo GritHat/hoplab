@@ -532,9 +532,10 @@ void nl_world_init(void)
 
     if (!W.caps)
         W.caps = calloc(NL_CAP_RING, sizeof(nl_cap));
-    if (!W.logs)
-        W.logs = calloc(NL_LOG_RING, sizeof(nl_logrec));
-    if (!W.caps || !W.logs) {
+    for (i = 0; i < 2; i++)
+        if (!W.logs[i])
+            W.logs[i] = calloc(NL_LOG_RING, sizeof(nl_logrec));
+    if (!W.caps || !W.logs[0] || !W.logs[1]) {
         fprintf(stderr, "hoplab: out of memory\n");
         exit(EXIT_FAILURE);
     }
@@ -544,6 +545,7 @@ void nl_world_init(void)
     W.baseport = 47000;
     W.duration = NL_SEC(30);
     W.cap_seq = W.log_seq = 1;
+    W.nlogs[0] = W.nlogs[1] = 0;
     for (i = 0; i < NL_MAX_NODES; i++)
         W.nodes[i].sock = -1;
 }
@@ -766,16 +768,52 @@ void nl_strip_markup(const char *in, char *out, size_t n)
     out[k] = '\0';
 }
 
-void nl_log(nl_node *n, int layer, int level, uint32_t pkt_id, const char *fmt, ...)
+nl_logrec *nl_log_new(int level)
 {
-    nl_logrec *r = &W.logs[W.log_seq % NL_LOG_RING];
-    va_list ap;
+    int ring = level >= 3;
+    nl_logrec *r = &W.logs[ring][W.nlogs[ring]++ % NL_LOG_RING];
 
     r->seq = W.log_seq++;
+    r->level = (uint8_t)level;
+    return r;
+}
+
+void nl_log_iter(nl_logit *it, int detail)
+{
+    it->next[0] = W.nlogs[0];
+    it->next[1] = W.nlogs[1];
+    it->rings = detail >= 3 ? 2 : 1;
+}
+
+/* the newest record not returned yet; NULL at the end of what the rings keep */
+const nl_logrec *nl_log_prev(nl_logit *it)
+{
+    const nl_logrec *best = NULL;
+    int ring, pick = -1;
+
+    for (ring = 0; ring < it->rings; ring++) {
+        const nl_logrec *r;
+        if (it->next[ring] == 0 || it->next[ring] + NL_LOG_RING <= W.nlogs[ring])
+            continue;                   /* empty, or overwritten */
+        r = &W.logs[ring][(it->next[ring] - 1) % NL_LOG_RING];
+        if (!best || r->seq > best->seq) {
+            best = r;
+            pick = ring;
+        }
+    }
+    if (pick >= 0)
+        it->next[pick]--;
+    return best;
+}
+
+void nl_log(nl_node *n, int layer, int level, uint32_t pkt_id, const char *fmt, ...)
+{
+    nl_logrec *r = nl_log_new(level);
+    va_list ap;
+
     r->t = W.now;
     r->node = n ? (short)n->idx : -1;
     r->layer = (uint8_t)layer;
-    r->level = (uint8_t)level;
     r->pkt_id = pkt_id;
     va_start(ap, fmt);
     vsnprintf(r->text, sizeof(r->text), fmt, ap);
@@ -783,18 +821,22 @@ void nl_log(nl_node *n, int layer, int level, uint32_t pkt_id, const char *fmt, 
 
     if (W.headless && !W.quiet && level <= W.detail) {
         char plain[sizeof(r->text)];
-        nl_strip_markup(r->text, plain, sizeof(plain));
-        printf("%10.3f ms  %-8s L%d  %s\n", r->t / 1000.0, n ? n->name : "-", layer, plain);
+        static int color = -1;
+
+        if (color < 0)
+            color = tui_stream_color(stdout) != TUI_COLOR_NONE;
+        if (color) {
+            static const char *const lm[] = { T_CHAN, T_CHAN, T_WARN, T_ACK, T_DATA, T_FIN, T_FIN, T_FIN, T_CHAN };
+            tui_fprintf(stdout, T_FAINT "%10.3f ms" T_RESET "  " T_BOLD "%-8s" T_RESET " %sL%d" T_RESET "  %s\n",
+                        r->t / 1000.0, n ? n->name : "-", layer >= 0 && layer < 9 ? lm[layer] : T_DIM, layer, r->text);
+        } else {
+            nl_strip_markup(r->text, plain, sizeof(plain));
+            printf("%10.3f ms  %-8s L%d  %s\n", r->t / 1000.0, n ? n->name : "-", layer, plain);
+        }
     }
     /* simulator-level lines (no node) are produced identically by every process */
     if (n && W.mon_sock >= 0 && W.mode == NL_MODE_NODE)
         nl_mon_send_log(r);
-}
-
-const nl_logrec *nl_log_get(uint64_t seq)
-{
-    const nl_logrec *r = &W.logs[seq % NL_LOG_RING];
-    return seq && r->seq == seq ? r : NULL;
 }
 
 nl_cap *nl_cap_new(void)

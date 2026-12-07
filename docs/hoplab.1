@@ -1,0 +1,332 @@
+.TH HOPLAB 1 "December 2026" "hoplab 1.0.0" "User Commands"
+.SH NAME
+hoplab \- a network laboratory in your terminal
+.SH SYNOPSIS
+.B hoplab
+.br
+.B hoplab run
+.I SCENARIO
+.RI [ key = value " ...] [" options ]
+.br
+.B hoplab windows
+.I SCENARIO
+.RI [ options ]
+.br
+.B hoplab node
+.I SCENARIO NODE\fR[\fB,\fINODE\fR...]
+.RI [ options ]
+.br
+.B hoplab monitor
+.I SCENARIO
+.br
+.B hoplab plan
+.I SCENARIO
+.br
+.B hoplab check
+.RI [ SCENARIO " ...] [" \-\-jobs " N]"
+.br
+.B hoplab list
+.RB [ \-\-names ]
+.br
+.B hoplab modules
+.RB [ \-\-names ]
+.br
+.B hoplab help
+.RI [ MODULE ]
+.br
+.B hoplab guide
+.RI [ TOPIC ]
+.br
+.B hoplab snapshot
+.I SCREEN
+.RI [ options ]
+.SH DESCRIPTION
+.B hoplab
+emulates a network inside one program: hosts, routers and switches exchange
+real, byte-exact frames (Ethernet, ARP, IPv4, IPv6, ICMP, UDP, TCP, DNS, ...)
+over links with bandwidth, delay, loss, bit errors and queues, on virtual time.
+The interface shows the packets crossing the map, dissects any of them down to
+the bytes, lists each node's tables, plots what the protocols measure, and
+accepts commands that change the network while it runs.
+.PP
+Without arguments it opens a menu: the catalog of labs, the study guide, a
+wizard that builds a topology, the modules and the classic reliable-transfer
+demos.
+.PP
+.I SCENARIO
+is a file (\fI*.nl\fR) or the name of a lab in the catalog, such as
+.BR 101-ping ;
+.IR key = value
+pairs set its parameters.
+.SH COMMANDS
+.TP
+.B run
+Simulate every node in this window. When standard output is not a terminal,
+run without interface and print the event log.
+.TP
+.B windows
+One tiled window per node plus a global view (kitty or tmux). Every window is
+a separate process; the links between them are UDP tunnels on 127.0.0.1.
+.TP
+.B node
+Run only the nodes named; other processes or machines run the others.
+.TP
+.B monitor
+The global view of a distributed run.
+.TP
+.B plan
+Print the commands that start a distributed run.
+.TP
+.B check
+Run the labs without interface and verify their
+.B expect
+lines; all of the catalog when none is named. Exit status 1 when any fails.
+.TP
+.B list
+The catalog, by level.
+.TP
+.BR modules ", " help
+The protocols and tools, and the help of one of them, including what it
+simplifies with respect to the real protocol.
+.TP
+.B guide
+The study guide; with a topic, print it.
+.TP
+.B snapshot
+Draw one frame of a screen off\-screen and print it as text:
+.BR menu ,
+.BR catalog ,
+.BR guide ,
+.BR modules ,
+.BR wizard ,
+.BR demos ,
+.B open
+or a lab. Useful for documentation, bug reports and tests.
+.SH OPTIONS
+.TP
+.B \-\-headless
+No interface: print the event log (the default when standard output is not a
+terminal).
+.TP
+.BI \-\-until " TIME"
+Length of a run without interface (default: the scenario's
+.BR duration ).
+Times are written like
+.BR 10ms ,
+.BR 2s ,
+.BR 1m .
+.TP
+.BR \-\-detail " 1|2|3"
+Overview, protocol messages, every frame.
+.TP
+.BI \-\-speed " X"
+Time scale, from 0.1 (slow motion) to 100.
+.TP
+.BI \-\-seed " N"
+Random seed: the same seed gives the same run.
+.TP
+.B \-\-quiet
+Without interface: print only the result of the expectations.
+.TP
+.BI \-\-monitor " HOST\fR[\fB:\fIPORT\fR]"
+Node mode: report to a monitor.
+.TP
+.BI \-\-mode " M"
+.BR windows :
+.BR auto ,
+.BR kitty ,
+.B tmux
+or
+.BR print .
+.TP
+.BI \-\-nodes " a,b,c"
+.BR windows :
+the nodes that get a window of their own.
+.TP
+.B \-\-hub
+Node mode: also be the monitor for the other processes.
+.TP
+.BI \-\-baseport " N"
+First UDP port used by the tunnels (the monitor uses N\-1).
+.TP
+.BI \-\-lang " xx"
+Language of the interface:
+.B en
+or
+.BR it .
+.TP
+.BI \-\-color " WHEN"
+.BR auto ,
+.BR always ,
+.BR never ,
+.B 16
+or
+.BR 256 .
+.B \-\-no\-color
+is the same as
+.BR "\-\-color never" .
+.TP
+.BI \-\-jobs " N"
+.BR check :
+labs run in parallel (default: one per CPU).
+.TP
+.B \-\-names
+.BR list ", " modules :
+only the names, one per line (for scripts and shell completion).
+.TP
+.BI \-\-size " WxH"
+.BR snapshot :
+the size of the screen (default 120x36).
+.TP
+.BI \-\-at " TIME"
+.BR snapshot :
+the virtual time of the frame (default 1s).
+.TP
+.BI \-\-keys " \(dqK ...\(dq"
+.BR snapshot :
+keys pressed before the frame is taken, separated by spaces: a character,
+.BR Enter ,
+.BR Esc ,
+.BR Tab ,
+.BR Up ,
+.BR Down ,
+.BR Left ,
+.BR Right ,
+.BR PgUp ,
+.BR PgDn ,
+.BR Home ,
+.BR End ,
+.BR F1 ,
+.BR C-l ,
+.BI click: X , Y\fR,
+.BI wheel-up: X , Y\fR,
+.BI wheel-down: X , Y\fR.
+.TP
+.B \-\-ansi
+.BR snapshot :
+keep the colours.
+.TP
+.B \-\-check
+.BR snapshot :
+exit with status 1 if anything was drawn over the border of a panel.
+.TP
+.BR \-h ", " \-\-help
+Print the usage.
+.TP
+.BR \-V ", " \-\-version
+Print the version.
+.SH KEYS
+Inside a lab:
+.TP
+.B space
+pause and resume;
+.B .
+advances one event while paused
+.TP
+.BR + " " \-
+speed
+.TP
+.B 1 2 3
+level of detail
+.TP
+.BR Tab ", " n
+move the focus, select the next node
+.TP
+.B l p s g u
+the bottom view: log, packets, sequence diagram, graphs, guide
+.TP
+.B Enter
+in the packet list, open the dissection of the selected frame;
+.B [ ]
+move between its fields
+.TP
+.B :
+the command line, for example
+.BR "h1 ping h2" ,
+.BR "link r1 r2 down" ,
+.BR "link h1 r1 loss=0.3" ,
+.B "node n3 down"
+.TP
+.B k
+crash or recover the selected node
+.TP
+.B z
+zoom the focused panel
+.TP
+.BR ? ", " F1
+every key
+.TP
+.B q
+quit
+.PP
+The mouse works too: a click selects a node, a tab, a packet or a key of the
+bottom bar; the wheel scrolls.
+.SH ENVIRONMENT
+.TP
+.B HOPLAB_COLOR
+.BR 16 ,
+.BR 256 ,
+.B 0
+or
+.BR never :
+the colours to use, when the terminal is not detected correctly.
+.TP
+.B NO_COLOR
+When set and not empty, no colour (see https://no-color.org).
+.TP
+.B HOPLAB_ASCII
+.BR 1 :
+draw with ASCII characters only.
+Without a UTF\-8 locale this is automatic; on the Linux console the line
+drawing characters of the console font are used.
+.TP
+.B HOPLAB_MOUSE
+.BR 0 :
+do not capture the mouse (so that the terminal can select text).
+.TP
+.B HOPLAB_LANG
+The language, before
+.BR LC_ALL ,
+.B LC_MESSAGES
+and
+.BR LANG .
+.TP
+.B HOPLAB_HOME
+Where the scenarios, the guide and the catalogs are; by default next to the
+program, or in
+.I ../share/hoplab
+from it.
+.SH FILES
+.TP
+.I share/hoplab/scenarios/*.nl
+The catalog. The scenario language is described in
+.IR docs/scenario-format.md .
+.TP
+.I share/hoplab/guide/{en,it}/*.md
+The study guide.
+.TP
+.I share/hoplab/locale/<lang>/*.po
+Message catalogs.
+.SH EXIT STATUS
+0 on success; 1 when an expectation fails, a scenario has errors, or
+.B snapshot \-\-check
+finds damage; 2 for a wrong command line.
+.SH EXAMPLES
+.nf
+hoplab run 101-ping
+hoplab run 320-tcp-congestion cc=cubic
+hoplab run 101-ping --headless --until 5s
+hoplab check --jobs 4
+hoplab windows 380-raft-election --mode tmux
+hoplab snapshot catalog --size 100x30
+hoplab snapshot 101-ping --at 3s --keys "p Up Enter" --ansi
+.fi
+.SH SEE ALSO
+.BR tmux (1),
+.BR kitty (1)
+.PP
+The documentation in
+.IR docs/ :
+the scenario language, distributed runs, writing modules, the classic demos.
+.SH AUTHOR
+GritHat.

@@ -1,0 +1,64 @@
+#compdef hoplab
+# zsh completion for hoplab
+# Installed by `make install`; or put this file in a directory of $fpath.
+
+_hoplab() {
+    local -a cmds labs mods screens
+    cmds=(
+        'run:simulate every node in this window'
+        'windows:one tiled window per node plus a monitor'
+        'node:run only some nodes of a distributed lab'
+        'monitor:global view of a distributed run'
+        'plan:print the commands for a distributed run'
+        'check:run headless and verify the expect lines'
+        'list:scenarios in the catalog'
+        'modules:protocols and tools'
+        'help:the help, or the help of a module'
+        'guide:study guide and curriculum'
+        'snapshot:print one frame of a screen as text'
+        'version:print the version'
+    )
+    screens=(menu catalog guide modules wizard demos open)
+    _arguments -C \
+        '--headless[no interface: print the event log]' \
+        '--until[headless run length]:time' \
+        '--detail[detail level]:level:(1 2 3)' \
+        '--speed[time scale]:factor' \
+        '--seed[random seed]:seed' \
+        '--quiet[only the result of the expectations]' \
+        '--monitor[report to a monitor]:host and port' \
+        '--mode[how windows are opened]:mode:(auto kitty tmux print)' \
+        '--nodes[nodes that get a window of their own]:nodes' \
+        '--hub[also be the monitor]' \
+        '--baseport[first UDP port of the tunnels]:port' \
+        '--lang[language]:language:(en it)' \
+        '--color[when to use colour]:when:(auto always never 16 256)' \
+        '--jobs[scenarios checked in parallel]:jobs' \
+        '--names[only the names, one per line]' \
+        '--size[snapshot: screen size]:size:(80x24 100x30 120x36 160x44)' \
+        '--at[snapshot: virtual time]:time' \
+        '--keys[snapshot: keys pressed first]:keys' \
+        '--ansi[snapshot: keep the colours]' \
+        '--check[snapshot: check the panel borders]' \
+        '(- *)'{-h,--help}'[help]' \
+        '(- *)'{-V,--version}'[version]' \
+        '1: :->cmd' \
+        '*:: :->args' && return
+    case $state in
+        cmd)
+            _describe -t commands 'hoplab command' cmds ;;
+        args)
+            labs=(${(f)"$(hoplab list --names 2>/dev/null)"})
+            case $words[1] in
+                run|windows|node|monitor|plan|check)
+                    _alternative 'labs:lab:compadd -a labs' 'files:scenario file:_files -g "*.nl"' ;;
+                help|modules)
+                    mods=(${(f)"$(hoplab modules --names 2>/dev/null)"})
+                    _describe -t modules module mods ;;
+                snapshot)
+                    _alternative 'screens:screen:compadd -a screens' 'labs:lab:compadd -a labs' ;;
+            esac ;;
+    esac
+}
+
+_hoplab "$@"
